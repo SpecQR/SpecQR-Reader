@@ -59,6 +59,16 @@ export class ReaderWorkerClient {
     this.sequence = 0;
     this.ready = false;
     this.timer = null;
+    this.program = null;
+  }
+
+  // Only the executable code is shared across Workers. Loading it neither
+  // creates a Wasm instance nor passes an image to the decoder.
+  prepare() {
+    if (this.program || this.worker || !globalThis.WebAssembly?.compileStreaming) return;
+    this.program = fetch(new URL('./assets/specqr.wasm',import.meta.url))
+      .then(response => WebAssembly.compileStreaming(response))
+      .catch(() => null);
   }
 
   run(input) {
@@ -79,7 +89,9 @@ export class ReaderWorkerClient {
 
   createWorker() {
     const generation = ++this.generation;
-    const worker = new Worker(this.workerURL,{type:'module',name:'SpecQR Reader'});
+    const url = new URL(this.workerURL);
+    if (this.program) url.searchParams.set('prepared','1');
+    const worker = new Worker(url,{type:'module',name:'SpecQR Reader'});
     this.worker = worker;
     this.ready = false;
     this.onState({state:'loading',message:'Reader / WebAssembly を準備しています…'});
@@ -111,6 +123,16 @@ export class ReaderWorkerClient {
       event.preventDefault();
       this.fail(new Error(`Worker エラー: ${event.message || '読み込みまたは実行に失敗しました。再実行できます。'}`));
     };
+    if (this.program) this.program.then(code => {
+      if (worker !== this.worker) return;
+      if (code) {
+        try { worker.postMessage({type:'start',code}); return; }
+        catch { /* Some browsers cannot clone a compiled Wasm module. */ }
+      }
+      // Use the original Emscripten loader if compilation or sharing failed.
+      this.program = null;
+      worker.postMessage({type:'start'});
+    }).catch(error => { if (worker === this.worker) this.fail(error); });
     worker.onmessageerror = () => {
       if (generation === this.generation) this.fail(new Error('Worker の応答を受信できませんでした。再実行できます。'));
     };
@@ -133,6 +155,7 @@ export class ReaderWorkerClient {
   }
 
   fail(error) {
+    this.program = null;
     const pending = this.pending; this.pending = null;
     this.destroyWorker();
     this.onState({state:'error',message:error.message});
@@ -146,5 +169,5 @@ export class ReaderWorkerClient {
     if (pending) pending.reject(new DOMException('利用者が処理を停止しました。','AbortError'));
   }
 
-  dispose() { this.stop(); }
+  dispose() { this.stop(); this.program = null; }
 }

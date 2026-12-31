@@ -40,12 +40,18 @@ bool correct_rs(std::vector<std::uint8_t>& block, unsigned parity, unsigned& cor
     if (parity==0 || parity>30 || block.size()>255 || block.size()<=parity) return false;
     const auto& f=field();
     std::array<unsigned,30> syndromes{};
-    bool clean=true;
-    for (unsigned j=0; j<parity; ++j) {
-        syndromes[j]=evaluate(block,f.exp[j]);
-        clean=clean && syndromes[j]==0;
+    // Evaluate the same Horner recurrences together. For the root alpha^j,
+    // multiplying a nonzero byte only adds j to its field logarithm.
+    for (unsigned b : block) {
+        syndromes[0]^=b;
+        for (unsigned j=1; j<parity; ++j) {
+            const unsigned s=syndromes[j];
+            syndromes[j]=(s ? f.exp[f.log[s]+j] : 0)^b;
+        }
     }
-    if (clean) return true;
+    unsigned combined=0;
+    for (unsigned j=0; j<parity; ++j) combined|=syndromes[j];
+    if (!combined) return true;
 
     // Berlekamp--Massey builds the shortest syndrome recurrence. Coefficients
     // are in ascending order, so C(z)=product(1 + X_i z).

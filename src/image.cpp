@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <new>
 #include <numeric>
@@ -19,23 +20,21 @@ struct Raster {
     bool at(int x,int y) const { return x>=0 && y>=0 && x<width && y<height && pixels[std::size_t(y)*width+x]!=0; }
 };
 struct Finder { double x=0,y=0,module=0; unsigned hits=0; };
-struct Hypothesis { Finder tl,tr,bl; double rank=0; };
+struct Hypothesis { Finder tl,tr,bl; double rank=0,dimension=0; };
 struct Map {
-    Point tl,tr,bl; double span=1,g=0,h=0;
-    bool point(double x,double y,Point& out) const {
-        const double u=(x-3.5)/span,v=(y-3.5)/span,d=1+g*u+h*v;
-        if (!std::isfinite(d) || d<0.15) return false;
-        out.x=(tl.x+u*((1+g)*tr.x-tl.x)+v*((1+h)*bl.x-tl.x))/d;
-        out.y=(tl.y+u*((1+g)*tr.y-tl.y)+v*((1+h)*bl.y-tl.y))/d;
-        return std::isfinite(out.x)&&std::isfinite(out.y);
-    }
+    Point tl,tr,bl;
+    double span=1;
+    // The inner loop often loads both coefficients in one instruction.
+    // Align the pair to keep that load from crossing a page boundary.
+    alignas(16) double g=0;
+    double h=0;
 };
 struct Budget { std::size_t attempts=0,maximum=0; std::uint64_t probes=0,probe_max=0; bool clipped=false; };
 static double distance(const Finder& a,const Finder& b) { return std::hypot(a.x-b.x,a.y-b.y); }
-static double module_dimension(const Finder& a,const Finder& b) {
+static double module_dimension(const Finder& a,const Finder& b,double length) {
     // A horizontal/vertical cut through a rotated finder measures a longer
     // chord than the side length. Project back onto its inferred symbol axis.
-    const double dx=std::abs(a.x-b.x),dy=std::abs(a.y-b.y),length=std::hypot(dx,dy);
+    const double dx=std::abs(a.x-b.x),dy=std::abs(a.y-b.y);
     const double orientation=std::max(dx,dy)/length;
     return length/(((a.module+b.module)*0.5)*orientation);
 }
@@ -54,26 +53,37 @@ static bool ratio(const std::array<int,5>& runs,double& module) {
     }
     return true;
 }
-static bool cross(const Raster& r,int x,int y,int dx,int dy,double expected,double& center,double& module) {
+enum class Direction { horizontal, vertical };
+static bool cross(const Raster& r,int x,int y,Direction direction,double expected,double& center,double& module) {
     if(!r.at(x,y)) return false;
+    const bool horizontal=direction==Direction::horizontal;
+    const int position=horizontal?x:y,extent=horizontal?r.width:r.height;
+    const int step=horizontal?1:r.width;
+    const auto* origin=r.pixels.data()+std::size_t(y)*r.width+x;
+    // Clip both walks to the image before indexing, including the center
+    // only in the backward run. A crossing may end at either image edge.
     const int cap=std::min(4096,std::max(5,int(expected*5+3)));
+    const int backward=std::min(cap,position+1),forward=std::min(cap,extent-position);
     std::array<int,5> runs{};
     int k=0;
-    while(k<cap && r.at(x-k*dx,y-k*dy)) {++runs[2];++k;}
-    while(k<cap && !r.at(x-k*dx,y-k*dy) && x-k*dx>=0 && y-k*dy>=0 && x-k*dx<r.width && y-k*dy<r.height) {++runs[1];++k;}
-    while(k<cap && r.at(x-k*dx,y-k*dy)) {++runs[0];++k;}
+    while(k<backward && origin[-k*step]) {++runs[2];++k;}
+    while(k<backward && !origin[-k*step]) {++runs[1];++k;}
+    while(k<backward && origin[-k*step]) {++runs[0];++k;}
     int p=1;
-    while(p<cap && r.at(x+p*dx,y+p*dy)) {++runs[2];++p;}
-    while(p<cap && !r.at(x+p*dx,y+p*dy) && x+p*dx>=0 && y+p*dy>=0 && x+p*dx<r.width && y+p*dy<r.height) {++runs[3];++p;}
-    while(p<cap && r.at(x+p*dx,y+p*dy)) {++runs[4];++p;}
+    while(p<forward && origin[p*step]) {++runs[2];++p;}
+    while(p<forward && !origin[p*step]) {++runs[3];++p;}
+    while(p<forward && origin[p*step]) {++runs[4];++p;}
     if(!ratio(runs,module) || module<expected*0.45 || module>expected*2.2) return false;
-    center=(dx?x:y)+(p-runs[4]-runs[3])-runs[2]/2.0-0.5;
+    center=position+(p-runs[4]-runs[3])-runs[2]/2.0-0.5;
     return true;
 }
 static void add_finder(std::vector<Finder>& found,Finder f,std::size_t cap,bool& clipped) {
     for(auto& old:found) {
-        if(std::hypot(old.x-f.x,old.y-f.y)<std::max(2.0,std::min(old.module,f.module)*1.7)
-            && std::max(old.module,f.module)<std::min(old.module,f.module)*2.2) {
+        const double dx=old.x-f.x,dy=old.y-f.y;
+        const double small=std::min(old.module,f.module);
+        const double radius=std::max(2.0,small*1.7);
+        if(std::abs(dx)<radius && std::abs(dy)<radius &&
+           std::max(old.module,f.module)<small*2.2 && std::hypot(dx,dy)<radius) {
             const double count=old.hits;
             old.x=(old.x*count+f.x)/(count+1);old.y=(old.y*count+f.y)/(count+1);
             old.module=(old.module*count+f.module)/(count+1);++old.hits; return;
@@ -89,82 +99,169 @@ static void add_finder(std::vector<Finder>& found,Finder f,std::size_t cap,bool&
 static std::vector<Finder> finders(const Raster& r,std::size_t cap,bool& clipped) {
     std::vector<Finder> found;
     found.reserve(cap);
-    // Every scanline is visited: this also supports modules only two pixels wide.
+    // The thresholded raster contains only 0 and 1. Search each row for
+    // transitions, including a final black run at the right edge.
     for(int y=0;y<r.height;++y) {
-        std::array<int,5> runs{}; int count=0; bool prior=false;
-        for(int x=0;x<=r.width;++x) {
-            const bool black=x<r.width && r.at(x,y);
-            if(x==0) {prior=black;runs[4]=1;count=1;continue;}
-            if(black==prior && x<r.width) {++runs[4];continue;}
-            if(prior && count>=5) {
+        const auto* row=r.pixels.data()+std::size_t(y)*r.width;
+        std::array<int,5> runs{};
+        int count=0;
+        for(int start=0;start<r.width;) {
+            // Handle short runs inline, especially on noisy backgrounds.
+            constexpr int short_run=5;
+            int x=start+1;
+            while(x<r.width && x<start+short_run && row[x]==row[start]) ++x;
+            if(x==start+short_run && x<r.width) {
+                const auto* end=static_cast<const std::uint8_t*>(
+                    std::memchr(row+x,1-row[start],r.width-x));
+                x=end?int(end-row):r.width;
+            }
+            runs[4]=x-start;
+            if(++count>=5 && row[start]) {
                 double m=0;
                 if(ratio(runs,m)) {
                     const double cx=x-runs[4]-runs[3]-runs[2]/2.0-0.5;
                     double cy=0,mv=0,refined=0,mh=0;
-                    if(cross(r,int(std::round(cx)),y,0,1,m,cy,mv)
-                       && cross(r,int(std::round(cx)),int(std::round(cy)),1,0,m,refined,mh))
+                    if(cross(r,int(std::round(cx)),y,Direction::vertical,m,cy,mv)
+                       && cross(r,int(std::round(cx)),int(std::round(cy)),Direction::horizontal,m,refined,mh))
                         add_finder(found,{refined,cy,(mh+mv)/2,1},cap,clipped);
                 }
             }
             for(int k=0;k<4;++k) runs[k]=runs[k+1];
-            runs[4]=1;++count;prior=black;
+            start=x;
         }
     }
     found.erase(std::remove_if(found.begin(),found.end(),[](const Finder& f){return f.hits<2;}),found.end());
     std::sort(found.begin(),found.end(),[](const Finder&a,const Finder&b){return a.hits>b.hits;});
     return found;
 }
+struct FinderPair {
+    double length, dimension, scale_penalty;
+};
 static std::vector<Hypothesis> hypotheses(const std::vector<Finder>& f,bool& clipped) {
+    if(f.size()<3) return {};
+    // Each pair participates in many triples. Store the symmetric quantities
+    // once in a triangular table bounded by hard_candidates (128 finders).
+    std::vector<FinderPair> pairs;
+    pairs.reserve(f.size()*(f.size()-1)/2);
+    std::array<double,hard_candidates> hit_bonus;
+    for(std::size_t j=0;j<f.size();++j) {
+        hit_bonus[j]=std::log(1.0+f[j].hits)*0.25;
+        for(std::size_t i=0;i<j;++i) {
+            const double length=distance(f[i],f[j]);
+            const auto scale=std::minmax(f[i].module,f[j].module);
+            pairs.push_back({length,length>0?module_dimension(f[i],f[j],length):0,
+                             std::log(scale.second/scale.first)});
+        }
+    }
+    auto pair=[&](std::size_t i,std::size_t j)->const FinderPair& {
+        return pairs[j*(j-1)/2+i]; // i < j
+    };
     std::vector<Hypothesis> out; out.reserve(256);
     const auto lower_rank=[](const Hypothesis& a,const Hypothesis& b){return a.rank<b.rank;};
     for(std::size_t i=0;i<f.size();++i) for(std::size_t j=i+1;j<f.size();++j) for(std::size_t k=j+1;k<f.size();++k) {
-        const std::array<Finder,3> set={f[i],f[j],f[k]};
+        const double small=std::min({f[i].module,f[j].module,f[k].module});
+        const double large=std::max({f[i].module,f[j].module,f[k].module});
+        if(small<0.7 || large>small*2.8) continue;
+        const Finder* set[]={&f[i],&f[j],&f[k]};
+        const FinderPair* edges[]={&pair(i,j),&pair(j,k),&pair(i,k)};
+        // Largest ratio = largest module / smallest module. Finders are
+        // sorted by decreasing hits, so k always supplies the minimum.
+        const double penalty=std::max({edges[0]->scale_penalty,edges[1]->scale_penalty,edges[2]->scale_penalty});
+
         for(int t=0;t<3;++t) {
-            Finder a=set[t],b=set[(t+1)%3],c=set[(t+2)%3];
-            const double ab=distance(a,b),ac=distance(a,c);
-            const double small=std::min({a.module,b.module,c.module}),large=std::max({a.module,b.module,c.module});
-            if(small<0.7 || large>small*2.8 || std::min(ab,ac)<small*10 || std::max(ab,ac)>std::min(ab,ac)*2.7) continue;
+            const auto& first=*edges[t];
+            const auto& second=*edges[(t+2)%3];
+            const double ab=first.length,ac=second.length;
+            if(std::min(ab,ac)<small*10 || std::max(ab,ac)>std::min(ab,ac)*2.7) continue;
+            const double dim=(first.dimension+second.dimension)*0.5+7;
+            if(dim<17 || dim>195) continue;
+            const Finder& a=*set[t];
+            const Finder& b=*set[(t+1)%3];
+            const Finder& c=*set[(t+2)%3];
             const double cosine=((b.x-a.x)*(c.x-a.x)+(b.y-a.y)*(c.y-a.y))/(ab*ac);
             if(std::abs(cosine)>0.85) continue;
-            if((b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)<0) std::swap(b,c);
-            const double dim=(module_dimension(a,b)+module_dimension(a,c))*0.5+7;
-            if(dim<17 || dim>195) continue;
-            const double rank=std::abs(cosine)*3+std::abs(std::log(ab/ac))+std::log(large/small)
-                -std::log(1.0+std::min({a.hits,b.hits,c.hits}))*0.25;
-            if(out.size()<256) {
-                out.push_back({a,b,c,rank});std::push_heap(out.begin(),out.end(),lower_rank);
-            } else {
+            if(out.size()==256) {
                 clipped=true;
-                if(rank<out.front().rank) {
-                    std::pop_heap(out.begin(),out.end(),lower_rank);out.back()={a,b,c,rank};
-                    std::push_heap(out.begin(),out.end(),lower_rank);
-                }
+                // A conservative lower bound: use 2 instead of 3 and
+                // omit the nonnegative log term. Equal ranks never replace.
+                if(std::abs(cosine)*2+penalty-hit_bonus[k]>=out.front().rank) continue;
             }
+            const double rank=std::abs(cosine)*3+std::abs(std::log(ab/ac))+penalty-hit_bonus[k];
+            if(out.size()==256 && rank>=out.front().rank) continue;
+            const bool swap=(b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x)<0;
+            const Hypothesis candidate{a,swap?c:b,swap?b:c,rank,dim};
+            if(out.size()<256) {
+                out.push_back(candidate);
+            } else {
+                std::pop_heap(out.begin(),out.end(),lower_rank);
+                out.back()=candidate;
+            }
+            std::push_heap(out.begin(),out.end(),lower_rank);
         }
     }
     std::sort(out.begin(),out.end(),[](const Hypothesis&a,const Hypothesis&b){return a.rank<b.rank;});
     return out;
 }
-static bool read_point(const Raster& r,const Map& map,double x,double y,bool& black) {
-    Point p;
-    if(!map.point(x,y,p) || p.x<-.5 || p.y<-.5 || p.x>=r.width-.5 || p.y>=r.height-.5) return false;
-    black=r.at(int(std::floor(p.x+.5)),int(std::floor(p.y+.5)));return true;
-}
-static double pattern_score(const Raster& r,const Map& map,int n,Budget& budget) {
+// The normalized center and the two offsets depend only on the grid
+// dimension. Keep the order of operations, including both half-pixel shifts.
+struct GridSamples {
+    struct Axis { double center,low,high; };
+    std::array<Axis,177> axis;
+    int size;
+    explicit GridSamples(int n):size(n) {
+        for(int i=0;i<n;++i) {
+            const double center=i+.5,span=n-7;
+            axis[i]={(center-3.5)/span,(center-.27-3.5)/span,(center+.27-3.5)/span};
+        }
+    }
+};
+struct Projector {
+    const Map& m;
+    Point a,b;
+    explicit Projector(const Map& m):m(m),
+        a{(1+m.g)*m.tr.x-m.tl.x,(1+m.g)*m.tr.y-m.tl.y},
+        b{(1+m.h)*m.bl.x-m.tl.x,(1+m.h)*m.bl.y-m.tl.y} {}
+    bool project(double u,double v,Point& out) const {
+        const double d=1+m.g*u+m.h*v;
+        if(!std::isfinite(d)||d<.15) return false;
+        out.x=(m.tl.x+u*a.x+v*b.x)/d;
+        out.y=(m.tl.y+u*a.y+v*b.y)/d;
+        return true;
+    }
+    bool point(double x,double y,Point& out) const {
+        return project((x-3.5)/m.span,(y-3.5)/m.span,out)
+            && std::isfinite(out.x) && std::isfinite(out.y);
+    }
+    int pixel(const Raster& r,double u,double v) const {
+        Point p;
+        if(!project(u,v,p)) return -1;
+        // Check before converting. This rejects NaNs as well as samples
+        // outside the raster, and truncation then equals floor(p + .5).
+        const double x=p.x+.5,y=p.y+.5;
+        if(!(x>=0 && y>=0 && x<r.width && y<r.height)) return -1;
+        return r.pixels[std::size_t(y)*r.width+std::size_t(x)];
+    }
+    unsigned errors(const Raster& r,const GridSamples::Axis& u,const GridSamples::Axis& v,bool expected) const {
+        return (pixel(r,u.center,v.center)!=expected)
+             + (pixel(r,u.low,v.center)!=expected) + (pixel(r,u.high,v.center)!=expected)
+             + (pixel(r,u.center,v.low)!=expected) + (pixel(r,u.center,v.high)!=expected);
+    }
+};
+static double pattern_score(const Raster& r,const Map& map,const GridSamples& grid,Budget& budget) {
+    const int n=grid.size;
+    const Projector projector(map);
     unsigned wrong=0,total=0;
     auto check=[&](int x,int y,bool expected) {
-        for(const auto& offset:std::array<Point,5>{{{0,0},{-.27,0},{.27,0},{0,-.27},{0,.27}}}) {
-            ++total;bool actual=false;
-            if(!read_point(r,map,x+.5+offset.x,y+.5+offset.y,actual)||actual!=expected) ++wrong;
-        }
+        wrong+=projector.errors(r,grid.axis[x],grid.axis[y],expected);
+        total+=5;
     };
-    for(const auto& origin:std::array<std::pair<int,int>,3>{{{0,0},{n-7,0},{0,n-7}}}) {
-        for(int y=-1;y<=7;++y) for(int x=-1;x<=7;++x) {
-            if(origin.first+x<0||origin.second+y<0||origin.first+x>=n||origin.second+y>=n)continue;
-            const bool inside=x>=0&&x<7&&y>=0&&y<7;
-            const bool expected=inside && (x==0||x==6||y==0||y==6||(x>=2&&x<=4&&y>=2&&y<=4));
-            check(origin.first+x,origin.second+y,expected);
-        }
+    // Each finder and its inner two separators form the same 8 by 8
+    // pattern when traversed inward from the three image-grid corners.
+    for(int y=0;y<8;++y) for(int x=0;x<8;++x) {
+        const bool expected=x<7 && y<7 && (x==0||x==6||y==0||y==6||(x>=2&&x<=4&&y>=2&&y<=4));
+        check(x,y,expected);
+        check(n-1-x,y,expected);
+        check(x,n-1-y,expected);
     }
     for(int t=8;t<n-8;++t) {check(t,6,(t&1)==0);check(6,t,(t&1)==0);}
     if(n>21) for(int y=-2;y<=2;++y) for(int x=-2;x<=2;++x) check(n-7+x,n-7+y,std::abs(x)==2||std::abs(y)==2||(x==0&&y==0));
@@ -172,8 +269,8 @@ static double pattern_score(const Raster& r,const Map& map,int n,Budget& budget)
     return total?double(wrong)/total:1;
 }
 static bool admissible(const Map& m) { return m.g>=-.65&&m.g<=1.2&&m.h>=-.65&&m.h<=1.2&&1+m.g+m.h>.3; }
-static Map refine(const Raster& r,Map initial,int n,Budget& budget,double& score) {
-    Map best=initial;score=pattern_score(r,best,n,budget);
+static Map refine(const Raster& r,Map initial,const GridSamples& grid,Budget& budget,double& score) {
+    Map best=initial;score=pattern_score(r,best,grid,budget);
     for(double step: {0.16,0.08,0.04,0.02,0.01}) {
         for(int iteration=0;iteration<3;++iteration) {
             Map next=best;double next_score=score;
@@ -181,7 +278,7 @@ static Map refine(const Raster& r,Map initial,int n,Budget& budget,double& score
                 if((!dx&&!dy)||budget.probes>=budget.probe_max) continue;
                 Map m=best;m.g+=dx*step;m.h+=dy*step;
                 if(!admissible(m))continue;
-                const double s=pattern_score(r,m,n,budget);
+                const double s=pattern_score(r,m,grid,budget);
                 if(s+1e-9<next_score) {next=m;next_score=s;}
             }
             if(next_score>=score)break;
@@ -190,23 +287,23 @@ static Map refine(const Raster& r,Map initial,int n,Budget& budget,double& score
     }
     return best;
 }
-static double alignment_score(const Raster& r,const Map& map,int n,Budget& budget) {
+static double alignment_score(const Raster& r,const Map& map,const GridSamples& grid,Budget& budget) {
+    const int n=grid.size;
+    const Projector projector(map);
     unsigned wrong=0,total=0;
     const auto& centers=detail::alignment_centers[(n-21)/4];
     for(int cy:centers)for(int cx:centers) {
         if(!cx||!cy||(cx==6&&(cy==6||cy==n-7))||(cy==6&&cx==n-7))continue;
         for(int y=-2;y<=2;++y)for(int x=-2;x<=2;++x) {
             const bool expected=std::abs(x)==2||std::abs(y)==2||(x==0&&y==0);
-            for(const auto& offset:std::array<Point,5>{{{0,0},{-.27,0},{.27,0},{0,-.27},{0,.27}}}) {
-                ++total;bool actual=false;
-                if(!read_point(r,map,cx+x+.5+offset.x,cy+y+.5+offset.y,actual)||actual!=expected)++wrong;
-            }
+            wrong+=projector.errors(r,grid.axis[cx+x],grid.axis[cy+y],expected);
+            total+=5;
         }
     }
     budget.probes+=total;
     return total?double(wrong)/total:1;
 }
-static Map refine_centers(const Raster& r,Map initial,int n,Budget& budget,double& score) {
+static Map refine_centers(const Raster& r,Map initial,const GridSamples& grid,Budget& budget,double& score) {
     // Finder scanline centers can be biased by perspective and thresholding.
     // Balance their surrounding patterns against the interior alignment marks,
     // then adjust all eight homography parameters within a small neighborhood.
@@ -215,8 +312,8 @@ static Map refine_centers(const Raster& r,Map initial,int n,Budget& budget,doubl
     const double module=(std::hypot(initial.tr.x-initial.tl.x,initial.tr.y-initial.tl.y)
                         +std::hypot(initial.bl.x-initial.tl.x,initial.bl.y-initial.tl.y))/(2*initial.span);
     auto objective=[&](const Map& map){
-        const double functional=pattern_score(r,map,n,budget);
-        return (functional+alignment_score(r,map,n,budget))*.5;
+        const double functional=pattern_score(r,map,grid,budget);
+        return (functional+alignment_score(r,map,grid,budget))*.5;
     };
     Map best=initial;score=objective(best);
     for(double step:{.5,.25,.125,.0625,.03125}) {
@@ -241,11 +338,14 @@ static Map refine_centers(const Raster& r,Map initial,int n,Budget& budget,doubl
     }
     return best;
 }
-static bool sample(const Raster& r,const Map& map,int n,std::vector<std::uint8_t>& modules) {
-    modules.assign(std::size_t(n)*n,0);
+static bool sample(const Raster& r,const Map& map,const GridSamples& grid,std::vector<std::uint8_t>& modules) {
+    const int n=grid.size;
+    const Projector projector(map);
+    modules.resize(std::size_t(n)*n);
     for(int y=0;y<n;++y)for(int x=0;x<n;++x) {
-        bool black=false;if(!read_point(r,map,x+.5,y+.5,black))return false;
-        modules[std::size_t(y)*n+x]=black;
+        const int value=projector.pixel(r,grid.axis[x].center,grid.axis[y].center);
+        if(value<0)return false;
+        modules[std::size_t(y)*n+x]=std::uint8_t(value);
     }
     return true;
 }
@@ -259,7 +359,7 @@ static bool inside_symbol(const Symbol& symbol,const Finder& point) {
     return !(positive&&negative);
 }
 static bool same_position(const Symbol& old,const Map& map,int n) {
-    Point center; if(!map.point(n/2.0,n/2.0,center))return false;
+    Point center; if(!Projector(map).point(n/2.0,n/2.0,center))return false;
     const Point a=old.corners[0],b=old.corners[1],c=old.corners[2],d=old.corners[3];
     const double denominator=(c.x-a.x)*(d.y-b.y)-(c.y-a.y)*(d.x-b.x);
     if(std::abs(denominator)<1e-9)return false;
@@ -268,11 +368,12 @@ static bool same_position(const Symbol& old,const Map& map,int n) {
     const double side=std::hypot(old.corners[1].x-old.corners[0].x,old.corners[1].y-old.corners[0].y);
     return std::hypot(oldcenter.x-center.x,oldcenter.y-center.y)<std::max(3.0,side*0.22);
 }
-static bool attempt(const Raster& r,const Map& map,int n,const Options& options,bool inverted,Budget& budget,ImageResult& result,std::vector<std::uint8_t>& modules) {
+static bool attempt(const Raster& r,const Map& map,const GridSamples& grid,const Options& options,bool inverted,Budget& budget,ImageResult& result,std::vector<std::uint8_t>& modules) {
+    const int n=grid.size;
     if(budget.attempts>=budget.maximum || budget.probes>=budget.probe_max) {budget.clipped=true;return false;}
     for(const auto& symbol:result.symbols) if(same_position(symbol,map,n))return true;
     ++budget.attempts;budget.probes+=std::uint64_t(n)*n;
-    if(!sample(r,map,n,modules))return false;
+    if(!sample(r,map,grid,modules))return false;
     Options grid_options=options;grid_options.try_invert=false;
     DecodeResult decoded=decode_grid({modules.data(),std::size_t(n),std::size_t(n),modules.size()},grid_options);
     if(!decoded) {
@@ -281,11 +382,52 @@ static bool attempt(const Raster& r,const Map& map,int n,const Options& options,
     }
     Symbol& symbol=decoded.symbol;symbol.inverted=inverted;
     const std::array<Point,4> boundaries={Point{0,0},Point{double(n),0},Point{double(n),double(n)},Point{0,double(n)}};
-    for(int i=0;i<4;++i) if(!map.point(boundaries[i].x,boundaries[i].y,symbol.corners[i]))return false;
+    const Projector projector(map);
+    for(int i=0;i<4;++i) if(!projector.point(boundaries[i].x,boundaries[i].y,symbol.corners[i]))return false;
     if(options.diagnostics) symbol.trace.push_back({"image.sample","dimension="+std::to_string(n)+", projective g="+std::to_string(map.g)+", h="+std::to_string(map.h)});
     result.symbols.push_back(std::move(symbol));return true;
 }
-static unsigned otsu(const std::array<std::size_t,256>& hist,std::size_t count) {
+// Even the hard limit on pixels fits a 32-bit bin. Independent partial
+// histograms avoid a serial increment chain on long runs of one color.
+using Histogram=std::array<std::uint32_t,256>;
+static Histogram histogram(ImageView gray) {
+    Histogram a{};
+    // On two-tone rows, count both values without per-pixel updates to
+    // shared bins. On seeing a third value, histogram this entire row and
+    // the remaining rows normally. No partially counted row is committed.
+    std::size_t y=0;
+    const auto first=gray.data[0];
+    auto second=first;
+    for(;y<gray.height;++y) {
+        const auto* row=gray.data+y*gray.stride;
+        auto occurrences=[&](std::uint8_t value) {
+            unsigned count=0;
+            for(std::size_t x=0;x<gray.width;++x) count+=row[x]==value;
+            return count;
+        };
+        const unsigned count=occurrences(first);
+        if(count!=gray.width) {
+            if(first==second) second=*std::find_if(row,row+gray.width,[first](auto v){return v!=first;});
+            const unsigned other=occurrences(second);
+            if(count+other!=gray.width) break;
+            a[second]+=other;
+        }
+        a[first]+=count;
+    }
+    if(y==gray.height) return a;
+    Histogram b{},c{},d{};
+    for(;y<gray.height;++y) {
+        const auto* row=gray.data+y*gray.stride;
+        std::size_t x=0;
+        for(;x+4<=gray.width;x+=4) {
+            ++a[row[x]]; ++b[row[x+1]]; ++c[row[x+2]]; ++d[row[x+3]];
+        }
+        for(;x<gray.width;++x) ++a[row[x]];
+    }
+    for(std::size_t i=0;i<a.size();++i) a[i]+=b[i]+c[i]+d[i];
+    return a;
+}
+static unsigned otsu(const Histogram& hist,std::size_t count) {
     long double sum=0;for(unsigned i=0;i<256;++i)sum+=static_cast<long double>(i)*hist[i];
     std::size_t left=0;long double leftsum=0,best=-1;unsigned split=127;
     for(unsigned i=0;i<255;++i) {
@@ -295,28 +437,57 @@ static unsigned otsu(const std::array<std::size_t,256>& hist,std::size_t count) 
     }
     return split;
 }
-static Raster threshold(const std::vector<std::uint8_t>& gray,int w,int h,unsigned global,bool local,bool invert) {
-    Raster r{w,h,std::vector<std::uint8_t>(gray.size())};
-    if(!local){for(std::size_t i=0;i<gray.size();++i)r.pixels[i]=(gray[i]<=global)!=invert;return r;}
-    // A summed table of 8x8 tile means costs ~1/4 byte per source pixel.
-    // Its support grows with the image, retaining large solid finder centers.
+static void global_threshold(ImageView gray,Raster& r,std::uint8_t split,bool invert) {
+    for(int y=0;y<r.height;++y) {
+        const auto* row=gray.data+std::size_t(y)*gray.stride;
+        auto* dst=r.pixels.data()+std::size_t(y)*r.width;
+        for(int x=0;x<r.width;++x) dst[x]=(row[x]<=split)!=invert;
+    }
+}
+static bool local_threshold(ImageView gray,Raster& r,int split,int first_light,bool invert) {
+    // Start from the global raster of this polarity. Store one summed-area
+    // table; the pixel count follows from the clipped rectangle dimensions.
+    const int w=r.width,h=r.height;
     constexpr int block=8;
     const int tw=(w+block-1)/block,th=(h+block-1)/block;
-    std::vector<std::uint64_t> sums(std::size_t(tw+1)*(th+1),0),counts(sums.size(),0);
+    std::vector<std::uint64_t> sums(std::size_t(tw+1)*(th+1),0);
     for(int ty=0;ty<th;++ty)for(int tx=0;tx<tw;++tx){
-        std::uint64_t sum=0,count=0;
-        for(int y=ty*block;y<std::min(h,(ty+1)*block);++y)for(int x=tx*block;x<std::min(w,(tx+1)*block);++x){sum+=gray[std::size_t(y)*w+x];++count;}
+        unsigned sum=0;
+        const int x=tx*block,y=ty*block;
+        if(x+block<=w && y+block<=h) {
+            for(int i=0;i<block;++i) {
+                const auto* row=gray.data+std::size_t(y+i)*gray.stride+x;
+                sum=std::accumulate(row,row+block,sum);
+            }
+        } else {
+            for(int i=y;i<std::min(h,y+block);++i) {
+                const auto* row=gray.data+std::size_t(i)*gray.stride;
+                sum=std::accumulate(row+x,row+std::min(w,x+block),sum);
+            }
+        }
         const std::size_t p=std::size_t(ty+1)*(tw+1)+tx+1;
-        sums[p]=sum+sums[p-1]+sums[p-tw-1]-sums[p-tw-2];counts[p]=count+counts[p-1]+counts[p-tw-1]-counts[p-tw-2];
+        sums[p]=sum+sums[p-1]+sums[p-tw-1]-sums[p-tw-2];
     }
+    bool unchanged=true;
     const int radius=std::max(3,std::min(w,h)/(16*block));
     for(int ty=0;ty<th;++ty)for(int tx=0;tx<tw;++tx){
         const int x0=std::max(0,tx-radius),x1=std::min(tw,tx+radius+1),y0=std::max(0,ty-radius),y1=std::min(th,ty+radius+1);
-        auto rect=[&](const std::vector<std::uint64_t>& v){return v[std::size_t(y1)*(tw+1)+x1]-v[std::size_t(y1)*(tw+1)+x0]-v[std::size_t(y0)*(tw+1)+x1]+v[std::size_t(y0)*(tw+1)+x0];};
-        const int mean=int(rect(sums)/rect(counts)),cut=mean-6;
-        for(int y=ty*block;y<std::min(h,(ty+1)*block);++y)for(int x=tx*block;x<std::min(w,(tx+1)*block);++x){const auto p=std::size_t(y)*w+x;r.pixels[p]=(int(gray[p])<cut)!=invert;}
+        const auto* top=sums.data()+std::size_t(y0)*(tw+1);
+        const auto* bottom=sums.data()+std::size_t(y1)*(tw+1);
+        const auto sum=(bottom[x1]-bottom[x0])-(top[x1]-top[x0]);
+        const int count=(std::min(w,x1*block)-x0*block)*(std::min(h,y1*block)-y0*block);
+        const int cut=int(sum/count)-6;
+        // No input intensity lies strictly between split and first_light.
+        // In that gap, gray < cut and gray <= split select the same pixels.
+        if(split<cut && cut<=first_light) continue;
+        unchanged=false;
+        for(int y=ty*block;y<std::min(h,(ty+1)*block);++y) {
+            const auto* row=gray.data+std::size_t(y)*gray.stride;
+            auto* dst=r.pixels.data()+std::size_t(y)*w;
+            for(int x=tx*block;x<std::min(w,(tx+1)*block);++x) dst[x]=(row[x]<cut)!=invert;
+        }
     }
-    return r;
+    return unchanged;
 }
 } // namespace
 
@@ -335,23 +506,46 @@ ImageResult read_image(ImageView image,const Options& options) {
     if(image.width<21||image.height<21)return fail(Error::not_found,"image is smaller than a Model 2 module grid");
     try {
         const int w=int(image.width),h=int(image.height);
-        std::vector<std::uint8_t> gray(pixels);std::array<std::size_t,256> histogram{};
-        for(int y=0;y<h;++y)for(int x=0;x<w;++x){
-            const auto p=std::size_t(y)*image.stride+std::size_t(x)*image.channels;
-            const unsigned value=image.channels==1?image.data[p]:(77u*image.data[p]+150u*image.data[p+1]+29u*image.data[p+2]+128u)/256u;
-            gray[std::size_t(y)*w+x]=std::uint8_t(value);++histogram[value];
+        ImageView gray=image;
+        std::vector<std::uint8_t> luminance;
+        if(image.channels==3) {
+            luminance.resize(pixels);
+            for(int y=0;y<h;++y) {
+                const auto* rgb=image.data+std::size_t(y)*image.stride;
+                auto* dst=luminance.data()+std::size_t(y)*w;
+                for(int x=0;x<w;++x)
+                    dst[x]=std::uint8_t((77u*rgb[3*x]+150u*rgb[3*x+1]+29u*rgb[3*x+2]+128u)/256u);
+            }
+            gray={luminance.data(),image.width,image.height,image.width,1,pixels};
         }
-        const unsigned split=otsu(histogram,pixels);
+        const auto hist=histogram(gray);
+        const bool uniform=hist[gray.data[0]]==pixels;
+        const unsigned split=otsu(hist,pixels);
+        unsigned first_light=split+1;
+        while(first_light<256 && !hist[first_light]) ++first_light;
         Budget budget;budget.maximum=std::min(options.limits.max_grid_attempts,hard_attempts);
         budget.probe_max=std::min<std::uint64_t>(256000000,4000000+std::uint64_t(budget.maximum)*65536);
         const std::size_t symbol_limit=std::min<std::size_t>(options.limits.max_symbols,1024);
         const std::size_t candidate_limit=std::min(options.limits.max_candidates,hard_candidates);
         std::vector<std::uint8_t> modules;
+        Raster r{w,h,std::vector<std::uint8_t>(uniform?0:pixels)};
+        std::vector<Finder> found;
+        std::vector<Hypothesis> guesses;
+        bool candidate_clipped=false;
         bool stop=false;
         for(int polarity=0;polarity<(options.try_invert?2:1)&&!stop;++polarity)for(int local=0;local<2&&!stop;++local){
-            Raster r=threshold(gray,w,h,split,local!=0,polarity!=0);
-            bool candidate_clipped=false;auto found=finders(r,candidate_limit,candidate_clipped);
-            auto guesses=hypotheses(found,candidate_clipped);
+            // Only reuse finder data for a provably identical raster. Replay
+            // the search with its original diagnostics and shared work limits.
+            bool reuse=uniform;
+            if(!uniform) {
+                if(local) reuse=local_threshold(gray,r,split,first_light,polarity!=0);
+                else global_threshold(gray,r,std::uint8_t(split),polarity!=0);
+            }
+            if(!reuse) {
+                candidate_clipped=false;
+                found=finders(r,candidate_limit,candidate_clipped);
+                guesses=hypotheses(found,candidate_clipped);
+            }
             if(candidate_clipped)result.work_limit_reached=true;
             if(options.diagnostics)result.trace.push_back({"image.finders",std::string(local?"local":"global")+(polarity?" inverted":"")+": candidates="+std::to_string(found.size())+", triples="+std::to_string(guesses.size())+(candidate_clipped?", candidate cap reached":"")});
             if(options.diagnostics)for(const auto& finder:found)result.trace.push_back({"image.finder","x="+std::to_string(finder.x)+", y="+std::to_string(finder.y)+", module="+std::to_string(finder.module)+", hits="+std::to_string(finder.hits)});
@@ -360,33 +554,33 @@ ImageResult read_image(ImageView image,const Options& options) {
                 for(const auto& symbol:result.symbols)if(inside_symbol(symbol,guess.tl)||inside_symbol(symbol,guess.tr)||inside_symbol(symbol,guess.bl)){covered=true;break;}
                 if(covered)continue;
                 if(budget.attempts>=budget.maximum||budget.probes>=budget.probe_max){budget.clipped=true;stop=true;break;}
-                const double dimension=(module_dimension(guess.tl,guess.tr)+module_dimension(guess.tl,guess.bl))/2+7;
-                const int version=std::max(1,std::min(40,int(std::round((dimension-17)/4))));
+                const int version=std::max(1,std::min(40,int(std::round((guess.dimension-17)/4))));
                 bool decoded=false;
                 for(int delta:{0,-1,1,-2,2,-3,3}){
                     const int v=version+delta;if(v<1||v>40)continue;const int n=17+4*v;
                     Map base{{guess.tl.x,guess.tl.y},{guess.tr.x,guess.tr.y},{guess.bl.x,guess.bl.y},double(n-7),0,0};
                     for(const auto& symbol:result.symbols)if(same_position(symbol,base,n)){decoded=true;break;}
                     if(decoded)break;
-                    const double affine_score=pattern_score(r,base,n,budget);
-                    if(affine_score<.24&&attempt(r,base,n,options,polarity!=0,budget,result,modules)){decoded=true;break;}
+                    const GridSamples grid(n);
+                    const double affine_score=pattern_score(r,base,grid,budget);
+                    if(affine_score<.24&&attempt(r,base,grid,options,polarity!=0,budget,result,modules)){decoded=true;break;}
                     Map seeded=base;
                     seeded.g=std::pow(guess.tl.module/guess.tr.module,2.0/3)-1;
                     seeded.h=std::pow(guess.tl.module/guess.bl.module,2.0/3)-1;
-                    double projective_score=1;Map improved=refine(r,seeded,n,budget,projective_score);
-                    if(projective_score<.22&&attempt(r,improved,n,options,polarity!=0,budget,result,modules)){decoded=true;break;}
+                    double projective_score=1;Map improved=refine(r,seeded,grid,budget,projective_score);
+                    if(projective_score<.22&&attempt(r,improved,grid,options,polarity!=0,budget,result,modules)){decoded=true;break;}
                     if(std::abs(seeded.g)+std::abs(seeded.h)>.04){
-                        double alternate_score=1;Map alternate=refine(r,base,n,budget,alternate_score);
-                        if(alternate_score<.22&&attempt(r,alternate,n,options,polarity!=0,budget,result,modules)){decoded=true;break;}
+                        double alternate_score=1;Map alternate=refine(r,base,grid,budget,alternate_score);
+                        if(alternate_score<.22&&attempt(r,alternate,grid,options,polarity!=0,budget,result,modules)){decoded=true;break;}
                         if(alternate_score<projective_score){improved=alternate;projective_score=alternate_score;}
                     }
                     // Spend the extra search only on a promising failed geometry,
                     // once per dimension, and retain the ordinary grid acceptance.
                     if(n>21&&projective_score<.12&&budget.attempts<budget.maximum&&budget.probes<budget.probe_max){
-                        double center_score=1;Map centered=refine_centers(r,improved,n,budget,center_score);
+                        double center_score=1;Map centered=refine_centers(r,improved,grid,budget,center_score);
                         if(options.diagnostics)result.trace.push_back({"image.refine_centers","dimension="+std::to_string(n)
                             +", balanced pattern score="+std::to_string(center_score)});
-                        if(center_score<.12&&attempt(r,centered,n,options,polarity!=0,budget,result,modules)){decoded=true;break;}
+                        if(center_score<.12&&attempt(r,centered,grid,options,polarity!=0,budget,result,modules)){decoded=true;break;}
                     }
                     if(budget.attempts>=budget.maximum||budget.probes>=budget.probe_max){budget.clipped=true;stop=true;break;}
                 }

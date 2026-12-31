@@ -39,10 +39,15 @@ function controls() {
   for(const id of ['diagnostics','invert','strict-padding','max-candidates','max-symbols','max-attempts'])$(id).disabled=running;
 }
 function clearResult() {
+  if(selected && currentResult?.symbols.length)drawPreview();
   currentResult=null;$('result').replaceChildren(emptyResults.cloneNode(true));$('run-stats').textContent='';
 }
-function resetInput() {
-  ++version;client.stop();running=false;loading=false;
+function resetInput({replacing=false}={}) {
+  ++version;
+  // A completed read has released its input and result. Keep the idle
+  // Worker for the next selection, but never reuse an in-flight decode.
+  if(!replacing || running)client.stop();
+  running=false;loading=false;
   sampleAbort?.abort();sampleAbort=null;
   selected=null;clearResult();
   canvas.width=1;canvas.height=1;canvas.hidden=true;$('preview-empty').hidden=false;
@@ -50,7 +55,7 @@ function resetInput() {
   $('codec-note').textContent='プレビューの表示倍率だけを調整します。解析用の画素を自動縮小しません。';
   controls();
 }
-function drawPreview(symbols=[]) {
+function drawPreview(preview) {
   if(!selected || !context)return;
   const {width,height,data,channels,stride,kind}=selected;
   const scale=kind==='grid'?8:1,pad=kind==='grid'?4:0;
@@ -59,14 +64,32 @@ function drawPreview(symbols=[]) {
   if(kind==='grid') {
     context.fillStyle='#142b26';
     for(let y=0;y<height;y++)for(let x=0;x<width;x++)if(data[y*stride+x])context.fillRect((x+pad)*scale,(y+pad)*scale,scale,scale);
+  } else if(preview) {
+    context.putImageData(preview,0,0);
   } else {
     const image=context.createImageData(width,height);
-    for(let y=0;y<height;y++)for(let x=0;x<width;x++) {
-      const i=y*stride+x*channels,o=(y*width+x)*4;
-      image.data[o]=data[i];image.data[o+1]=data[i+(channels===3?1:0)];image.data[o+2]=data[i+(channels===3?2:0)];image.data[o+3]=255;
+    const rgba=image.data;
+    let o=0;
+    for(let y=0;y<height;y++) {
+      let i=y*stride;
+      if(channels===3) {
+        for(let x=0;x<width;x++) {
+          rgba[o++]=data[i++];rgba[o++]=data[i++];rgba[o++]=data[i++];rgba[o++]=255;
+        }
+      } else {
+        for(let x=0;x<width;x++) {
+          const gray=data[i++];
+          rgba[o++]=gray;rgba[o++]=gray;rgba[o++]=gray;rgba[o++]=255;
+        }
+      }
     }
     context.putImageData(image,0,0);
   }
+  canvas.hidden=false;$('preview-empty').hidden=true;
+}
+function drawCorners(symbols) {
+  if(!selected || !context)return;
+  const scale=selected.kind==='grid'?8:1,pad=selected.kind==='grid'?4:0;
   symbols.forEach((symbol,index)=>{
     if(!Array.isArray(symbol.corners) || symbol.corners.length!==4 || symbol.corners.some(point=>!Array.isArray(point)||point.length!==2||point.some(n=>!Number.isFinite(n))))return;
     const points=symbol.corners.map(([x,y])=>[(x+pad)*scale,(y+pad)*scale]);
@@ -78,9 +101,8 @@ function drawPreview(symbols=[]) {
     context.fillStyle='#087a54';context.fillRect(x,Math.max(0,y-fontSize*1.6),textWidth+fontSize*.7,fontSize*1.5);
     context.fillStyle='#fff';context.fillText(label,x+fontSize*.35,Math.max(fontSize*1.1,y-fontSize*.45));
   });
-  canvas.hidden=false;$('preview-empty').hidden=true;
 }
-function selectInput(input,name) {
+function selectInput({preview,...input},name) {
   selected={...input,name};
   $('input-name').textContent=name;
   $('input-size').textContent=`${input.width} × ${input.height} ${input.kind==='grid'?'modules':'px'}`;
@@ -88,23 +110,25 @@ function selectInput(input,name) {
   if(input.codec==='browser-canvas')$('codec-note').textContent=`ブラウザで ${input.format} → RGBA → RGB。透過 ${input.transparentPixels.toLocaleString()} 画素を白に合成。解析画像は原寸${input.headerWidth!==input.width||input.headerHeight!==input.height?'（向きの反映後）':''}、自動縮小なし。`;
   else if(input.kind==='grid')$('codec-note').textContent='元の 0/1 モジュールを decode_grid に渡します。表示のみ 8 倍・余白付きです。';
   else $('codec-note').textContent=`PNM の生画素（${input.channels===3?'RGB':'8-bit gray'}）を read_image に渡します。画像コーデック・縮小は介しません。`;
-  drawPreview();status('準備できました。「読み取り」を押してください。');controls();
+  drawPreview(preview);status('準備できました。「読み取り」を押してください。');controls();
 }
 async function loadInput(loader,name) {
-  resetInput();loading=true;const ticket=version;controls();status('画像を準備しています…','running');
+  resetInput({replacing:true});loading=true;const ticket=version;controls();status('画像を準備しています…','running');
   try {
+    client.prepare();
     const input=await loader();
     if(ticket!==version)return;
     loading=false;selectInput(input,name);
   } catch(error) {
     if(ticket!==version)return;
+    client.stop();
     loading=false;status(error.message,'error');controls();
   }
 }
 $('image-file').addEventListener('change',()=>{
   const file=$('image-file').files[0];if(!file)return;
   $('sample').value='';
-  loadInput(()=>decodeBrowserImage(file),file.name);
+  loadInput(()=>decodeBrowserImage(file,{includePreview:true}),file.name);
   // Allow selection of the same file again after an error or cancellation.
   $('image-file').value='';
 });
@@ -119,7 +143,7 @@ $('sample').addEventListener('change',()=>{
     if(!response.ok)throw new Error(`サンプルを読み込めませんでした（HTTP ${response.status}）。`);
     if(sample.kind==='grid')return decodeGrid(await response.text());
     if(sample.format==='pnm')return decodePnm(await response.arrayBuffer());
-    return decodeBrowserImage(await response.blob());
+    return decodeBrowserImage(await response.blob(),{includePreview:true});
   },sampleLabels[sample.id]??sample.label);
 });
 function options() {
@@ -135,10 +159,10 @@ $('run').addEventListener('click',async()=>{
   if(!selected||running||loading)return;
   const ticket=version;
   try {
-    const settings=options();clearResult();drawPreview();running=true;controls();
+    const settings=options();clearResult();running=true;controls();
     const {result,diagnostics}=await client.run({...selected,options:settings});
     if(ticket!==version)return;
-    currentResult=result;renderResult($('result'),result);drawPreview(result.symbols);
+    currentResult=result;renderResult($('result'),result);drawCorners(result.symbols);
     const label=resultLabel(result);status(label.text,label.tone==='error'?'error':'');
     $('run-stats').textContent=`Worker 内処理 ${diagnostics.elapsed_ms.toFixed(1)} ms · 入力メモリ解放後 ${diagnostics.live_input_bytes} B · Wasm ヒープ ${(diagnostics.heap_bytes/1048576).toFixed(1)} MiB`;
   } catch(error) {
@@ -149,7 +173,7 @@ $('run').addEventListener('click',async()=>{
 });
 $('stop').addEventListener('click',()=>{
   ++version;sampleAbort?.abort();sampleAbort=null;client.stop();loading=false;running=false;
-  clearResult();if(selected)drawPreview();controls();status('停止しました。再実行すると新しい Worker で開始します。');
+  clearResult();controls();status('停止しました。再実行すると新しい Worker で開始します。');
 });
 $('clear').addEventListener('click',()=>{resetInput();$('sample').value='';status('画像またはサンプルを選んでください。');});
 $('save-json').addEventListener('click',()=>{

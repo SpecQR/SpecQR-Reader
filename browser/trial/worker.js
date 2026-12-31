@@ -32,7 +32,7 @@ function decode(input) {
     live_input_bytes:module._specqr_live_input_bytes(),result_bytes:module._specqr_result_size(),output_json_bytes:resultBytes}};
 }
 
-self.onmessage = ({data}) => {
+function onDecode({data}) {
   if (!data || data.type !== 'decode' || !Number.isSafeInteger(data.id)) return;
   if (!module || busy) {
     self.postMessage({type:'error',id:data.id,message:busy ? 'Worker は処理中です。' : 'Reader の準備ができていません。'});
@@ -42,11 +42,29 @@ self.onmessage = ({data}) => {
   try { self.postMessage({type:'result',id:data.id,...decode(data.payload)}); }
   catch (error) { self.postMessage({type:'error',id:data.id,message:error instanceof Error ? error.message : String(error)}); }
   finally { busy = false; }
-};
+}
 
-try {
-  module = await createSpecQRModule({locateFile:path => new URL(`./assets/${path}`,import.meta.url).href});
-  self.postMessage({type:'ready'});
-} catch (error) {
-  self.postMessage({type:'fatal',message:error instanceof Error ? error.message : String(error)});
+async function start(code) {
+  self.onmessage = onDecode;
+  self.onmessageerror = null;
+  try {
+    const options = {locateFile:path => new URL(`./assets/${path}`,import.meta.url).href};
+    if (code) options.instantiateWasm = (imports,receive) => {
+      // Each Worker owns a new instance and its own linear memory.
+      const instance = new WebAssembly.Instance(code,imports);
+      receive(instance,code);
+      return instance.exports;
+    };
+    module = await createSpecQRModule(options);
+    self.postMessage({type:'ready'});
+  } catch (error) {
+    self.postMessage({type:'fatal',message:error instanceof Error ? error.message : String(error)});
+  }
+}
+
+if (new URL(self.location.href).searchParams.has('prepared')) {
+  self.onmessage = ({data}) => { if (data?.type === 'start') start(data.code); };
+  self.onmessageerror = () => start();
+} else {
+  start();
 }

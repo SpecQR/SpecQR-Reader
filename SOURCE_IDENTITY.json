@@ -1,7 +1,7 @@
 {
   "product": "SpecQR Reader",
   "version": "0.1.1",
-  "runtime_identity": "Core library, public header and native CLI retain the accepted October 10 implementation. The experimental browser adapter compiles the same core into WebAssembly; it adds a worker UI and does not change recognition algorithms.",
+  "runtime_identity": "Performance revision based on SpecQR Reader 1423a9456541314efd559c574f832e5d3844a45b. Updated image search, grid decoding and syndrome evaluation. Public C++ header and native CLI unchanged.",
   "files": [
     {
       "path": "include/specqr/reader.hpp",
@@ -15,13 +15,13 @@
     },
     {
       "path": "src/grid.cpp",
-      "sha256": "adffa496b264d34aee7c49bb1c516f551cbc442184facd24d9320b4893dad61c",
-      "bytes": 11799
+      "sha256": "cb3a95004479bc043a51f142bfe2f3967dfe2be340538dd924e3225fbc6ae4a6",
+      "bytes": 12674
     },
     {
       "path": "src/image.cpp",
-      "sha256": "6ad93f6c6906d04d267a470a9c1afd681f87577c4a19659adb1cda4b3d4f3df1",
-      "bytes": 25192
+      "sha256": "1bf2ec4fcbaa6dc94be9ea124460bd07b2dccf7310d458f6f2b8a749209f6f4f",
+      "bytes": 32602
     },
     {
       "path": "src/internal.hpp",
@@ -40,8 +40,8 @@
     },
     {
       "path": "src/rs.cpp",
-      "sha256": "174433fcabab4adc07a5f72bc7eb3883204a879d866a84065db48d447960e402",
-      "bytes": 4815
+      "sha256": "cb0d7423d59f01ea82b0576dc913c18e282aa640a1e122335965d3dc28cacfab",
+      "bytes": 5113
     },
     {
       "path": "tools/reader_cli.cpp",

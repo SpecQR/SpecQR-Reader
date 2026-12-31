@@ -42,6 +42,12 @@
 
 元の決定的な開発用生成器は `tools/generate_fixtures.py`（SHA-256 `1e4180695de305e649cda91e64377d7c0d98f534cd9cdf13d81baee78a1d0274`）でした。Segno のケースは、シード `0x53515231` によるバイト入力系列に由来します。上記の厳密な入力だけで、このケースを特定できます。広範な画像・コーパスを生成するこの過去のツールは、ソースパッケージには含みません。テキストグリッドのハッシュ対象の直列化形式は、十進数の一辺のサイズ、改行、行ごとに `0`/`1` で表した各行、末尾の改行です。公開準備時の監査では、両方の行列が元のマニフェストのハッシュと一致することを確認しました。
 
+### 高密度の固定グリッド
+
+`fixtures/grids/specqr-v20-M-m3.grid` は、[SpecQR の固定コミット](https://github.com/SpecQR/SpecQR/commit/15ad15e5c770ea0e39072f8f88b2733018f02ffd) で生成した回帰テスト・速度測定用の合成入力です。期待する 510 バイトは、0 から 509 までの各添字 `i` に対する `(37 * i + 171) % 256` です。独立した第三者のエンコーダーによる検証件数には含めません。
+
+`generate` に `Uint8Array` と `{output: 'matrix', version: 20, errorCorrectionLevel: 'M', maskPattern: 3, boostErrorCorrection: false}` を渡し、上記の形式で 97×97 モジュールを LF 区切りで保存しました。SHA-256 は `e72192bf933939032ab147ce3174ef3f5bd683704f5f52aa1b7ed8699629cb0e` です。通常のテストと速度測定では、生成器を使わず同梱ファイルを読みます。
+
 <a id="fnc1-vectors"></a>
 ## FNC1 ベクトル
 

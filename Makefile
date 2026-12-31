@@ -41,7 +41,7 @@ test-core: all $(BUILD_DIR)/api_tests $(BUILD_DIR)/payload_rs_tests $(BUILD_DIR)
 	$(BUILD_DIR)/payload_rs_tests
 	$(BUILD_DIR)/fuzz_smoke 20000
 	$(BUILD_DIR)/image_boundary_tests
-	$(BUILD_DIR)/grid_padding_tests fixtures/grids/segno-v01-H-m0.grid
+	$(BUILD_DIR)/grid_padding_tests fixtures/grids/segno-v01-H-m0.grid fixtures/grids/specqr-v20-M-m3.grid
 	$(BUILD_DIR)/fnc1_public_tests
 test-gate:
 	python3 -B tests/evaluator_gate_tests.py --output $(BUILD_DIR)/evaluator-gate.json

@@ -8,7 +8,11 @@ export function rgbaToRgb(rgba,width,height) {
   let transparentPixels = 0;
   for (let i=0,j=0;i<rgba.length;i+=4,j+=3) {
     const alpha = rgba[i+3];
-    if (alpha !== 255) transparentPixels++;
+    if (alpha === 255) {
+      data[j]=rgba[i];data[j+1]=rgba[i+1];data[j+2]=rgba[i+2];
+      continue;
+    }
+    transparentPixels++;
     for (let c=0;c<3;c++) data[j+c] = Math.round((rgba[i+c]*alpha+255*(255-alpha))/255);
   }
   return {data,transparentPixels};
@@ -46,7 +50,7 @@ function inspectImage(bytes) {
   throw new Error('PNG または JPEG の画像ファイルを選んでください。');
 }
 
-export async function decodeBrowserImage(file) {
+export async function decodeBrowserImage(file,{includePreview=false}={}) {
   if (!(file instanceof Blob) || !file.size || file.size>MAX_BYTES) throw new RangeError('画像ファイルは 0 B より大きく 64 MiB 以下である必要があります。');
   const bytes=new Uint8Array(await file.arrayBuffer());
   const header=inspectImage(bytes);
@@ -63,8 +67,12 @@ export async function decodeBrowserImage(file) {
       const context=canvas.getContext('2d',{willReadFrequently:true});
       if (!context) throw new Error('Canvas 2D を利用できません。');
       context.drawImage(image,0,0);
-      const {data,transparentPixels}=rgbaToRgb(context.getImageData(0,0,width,height).data,width,height);
+      const imageData=context.getImageData(0,0,width,height);
+      const {data,transparentPixels}=rgbaToRgb(imageData.data,width,height);
+      // With opaque pixels the decoded RGBA already matches the preview.
+      // For transparency, preview the same white-composited RGB as the Reader.
       return {kind:'image',data,width,height,stride:width*3,channels:3,format:header.format,
+        ...(includePreview && !transparentPixels ? {preview:imageData} : {}),
         transparentPixels,codec:'browser-canvas',headerWidth:header.width,headerHeight:header.height};
     } finally { canvas.width=1;canvas.height=1; }
   } finally { image.src='';URL.revokeObjectURL(url); }

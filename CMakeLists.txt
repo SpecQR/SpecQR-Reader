@@ -34,7 +34,9 @@ if(SPECQR_BUILD_TESTS)
   else()
     target_compile_options(grid_padding_tests PRIVATE -UNDEBUG)
   endif()
-  add_test(NAME grid_padding_tests COMMAND grid_padding_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/grids/segno-v01-H-m0.grid)
+  add_test(NAME grid_padding_tests COMMAND grid_padding_tests
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/grids/segno-v01-H-m0.grid
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/grids/specqr-v20-M-m3.grid)
 endif()
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)

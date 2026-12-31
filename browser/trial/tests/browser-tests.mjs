@@ -22,6 +22,96 @@ async function get(url,kind='json') {
   if(!response.ok)throw new Error(`${url}: HTTP ${response.status}`);
   return kind==='json'?response.json():kind==='text'?response.text():kind==='blob'?response.blob():response.arrayBuffer();
 }
+
+async function checkPrepared(input,expected) {
+  const client=new ReaderWorkerClient();
+  try {
+    client.prepare();
+    const program=client.program;
+    client.prepare();
+    check('prepare loads only code once',client.program===program && !client.worker && !client.pending && client.sequence===0);
+    const first=await client.run(input);
+    const worker=client.worker;
+    const compiled=await program;
+    report.lifecycle.program={supported:typeof WebAssembly.compileStreaming==='function',
+      compiled:compiled instanceof WebAssembly.Module,shared:Boolean(client.program)};
+    check('prepared decode matches original loader',equal(first.result,expected));
+    client.stop();
+    check('stop removes prepared worker and input',!client.worker && !client.pending && !client.ready);
+    const next=await client.run(input);
+    check('fresh worker from same program',worker!==client.worker && equal(next.result,expected));
+    client.stop();
+
+    let finish;
+    client.program=new Promise(resolve=>{finish=resolve;});
+    const pending=client.run(input).then(()=>false,error=>error.name==='AbortError');
+    client.stop();
+    finish(null);
+    check('stop while waiting for compiled code',await pending && !client.worker && !client.pending);
+
+    // Simulate an unsupported MIME type and a module that cannot be cloned.
+    for(const [name,code] of [['unavailable',null],['uncloneable',()=>{}]]) {
+      client.program=Promise.resolve(code);
+      const recovered=await client.run(input);
+      check(name+' module falls back to worker loader',!client.program && equal(recovered.result,expected));
+      client.stop();
+    }
+  } finally {client.dispose();}
+  check('dispose drops compiled code',!client.program && !client.worker);
+}
+
+// Exercise the actual selection and redraw handlers, not just the bridge.
+async function checkScreen() {
+  const frame=document.createElement('iframe');
+  frame.hidden=true;
+  try {
+    await new Promise((resolve,reject)=>{
+      frame.onload=resolve;frame.onerror=reject;frame.src='../index.html';
+      document.body.append(frame);
+    });
+    const doc=frame.contentDocument;
+    const byId=id=>doc.getElementById(id);
+    const waitFor=condition=>new Promise((resolve,reject)=>{
+      const observer=new MutationObserver(test);
+      const timer=setTimeout(()=>{
+        observer.disconnect();reject(new Error('Reader UI timeout: '+byId('status').textContent));
+      },15000);
+      function test() {
+        if(condition()){clearTimeout(timer);observer.disconnect();resolve();}
+      }
+      observer.observe(doc.body,{childList:true,attributes:true,subtree:true});
+      test();
+    });
+    await waitFor(()=>doc.querySelector('option[value="codec-png"]'));
+    async function select(id) {
+      byId('sample').value=id;
+      byId('sample').dispatchEvent(new Event('change'));
+      await waitFor(()=>!byId('run').disabled);
+      check(id+' selection clears previous result',byId('save-json').disabled && !doc.querySelector('.symbol'));
+    }
+    async function read(count) {
+      byId('run').click();
+      await waitFor(()=>!byId('save-json').disabled);
+      check('preview and symbol count',!byId('preview').hidden && doc.querySelectorAll('.symbol').length===count);
+    }
+    await select('codec-png');
+    await read(1);
+    const first=byId('result').textContent;
+    await read(1);
+    check('same image rerun',byId('result').textContent===first);
+    await select('same-payload-two-gray');
+    await read(2);
+    byId('run').click();
+    await select('codec-transparent-png');
+    await read(1);
+    check('replacement during decode',doc.querySelector('.hex-value')?.textContent==='00ff014c0d');
+    byId('run').click();byId('stop').click();
+    check('stop clears result',byId('save-json').disabled && !byId('run').disabled);
+    await read(1);
+    byId('clear').click();
+    check('clear resets preview',byId('preview').hidden && byId('run').disabled && byId('save-json').disabled);
+  } finally {frame.remove();}
+}
 function base64(data) {
   let text='';for(let i=0;i<data.length;i+=32768)text+=String.fromCharCode(...data.subarray(i,i+32768));
   return btoa(text);
@@ -48,7 +138,7 @@ $('run').addEventListener('click', async()=>{
   const client=new ReaderWorkerClient();
   try {
     report.assetHashes={};
-    for(const file of ['../assets/specqr.wasm','../assets/specqr.mjs','../runner.mjs','../codec.mjs','../renderer.mjs','../render.mjs','./native-expected.json','./browser-tests.mjs','./coverage.mjs','../samples/manifest.json'])report.assetHashes[file]=await sha256(await get(file,'bytes'));
+    for(const file of ['../assets/specqr.wasm','../assets/specqr.mjs','../runner.mjs','../app.js','../worker.js','../codec.mjs','../renderer.mjs','../render.mjs','./native-expected.json','./browser-tests.mjs','./coverage.mjs','../samples/manifest.json'])report.assetHashes[file]=await sha256(await get(file,'bytes'));
     const [manifest,expected]=await Promise.all([get('../samples/manifest.json'),get('./native-expected.json')]);
     validateManifest(manifest);validateFixtureResults(expected.fixtures);
     check('fixed inventory: 6 grid + 6 image fixtures and 3 codec inputs',true);
@@ -87,7 +177,13 @@ $('run').addEventListener('click', async()=>{
     for(const sample of manifest.samples.filter(s=>s.codecTest)) {
       const file=await get('../samples/'+sample.path,'blob');
       check(sample.id+' encoded file SHA256',await sha256(await file.arrayBuffer())===sample.sha256);
-      const decoded=await decodeBrowserImage(file);
+      const decoded=await decodeBrowserImage(file,{includePreview:true});
+      if(decoded.transparentPixels)check('composited preview uses Reader RGB',!decoded.preview);
+      else {
+        const pixels=decoded.preview?.data;
+        check(sample.id+' opaque preview matches Reader RGB',pixels?.length===decoded.width*decoded.height*4 &&
+          decoded.data.every((byte,i)=>byte===pixels[i+Math.floor(i/3)]));
+      }
       const out=await client.run({...decoded,options:{diagnostics:true}});
       check(sample.id+' decoded one expected raw payload',out.result.symbols.length===1&&out.result.symbols[0].bytes_hex==='00ff014c0d');
       check(sample.id+' no resizing',decoded.width===decoded.headerWidth&&decoded.height===decoded.headerHeight);
@@ -123,6 +219,8 @@ $('run').addEventListener('click', async()=>{
       const {testUntrustedRendering}=await import('../render.mjs');
       const rendering=testUntrustedRendering();check('untrusted payload renders as inert text',rendering.pass,rendering);
     } catch(error) {check('shared untrusted rendering test available',false,error.message);}
+    await checkPrepared(repeated,baseline.result);
+    await checkScreen();
   }catch(error){check('test harness completed',false,error.stack||error.message);}
   finally {
     client.dispose();

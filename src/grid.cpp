@@ -1,6 +1,7 @@
 #include "internal.hpp"
 #include "qr_tables.hpp"
 #include <algorithm>
+#include <array>
 #include <limits>
 #include <new>
 #include <utility>
@@ -21,7 +22,7 @@ unsigned weight(unsigned value) {
 }
 
 // Polynomial long division over GF(2). The leading bit of generator is degree.
-unsigned bch_word(unsigned data, unsigned degree, unsigned generator) {
+constexpr unsigned bch_word(unsigned data, unsigned degree, unsigned generator) {
     unsigned word = data << degree;
     unsigned remainder = word;
     for (int bit = 31; bit >= static_cast<int>(degree); --bit)
@@ -29,6 +30,18 @@ unsigned bch_word(unsigned data, unsigned degree, unsigned generator) {
             remainder ^= generator << (static_cast<unsigned>(bit) - degree);
     return word | remainder;
 }
+
+// The two small codebooks are independent of the input and orientation.
+constexpr auto format_words=[] {
+    std::array<unsigned,32> words{};
+    for (unsigned i=0; i<words.size(); ++i) words[i]=bch_word(i,10,0x537)^0x5412;
+    return words;
+}();
+constexpr auto version_words=[] {
+    std::array<unsigned,41> words{};
+    for (unsigned i=7; i<words.size(); ++i) words[i]=bch_word(i,12,0x1f25);
+    return words;
+}();
 
 struct CanonicalGrid {
     GridView input;
@@ -56,9 +69,18 @@ int nearest_bch(unsigned first, unsigned second, bool format, unsigned& distance
     bool tied = false;
     distance = 32;
     const unsigned begin = format ? 0 : 7, end = format ? 32 : 41;
+    const auto* words = format ? format_words.data() : version_words.data();
+    // Two identical, exact words cannot tie with another codeword. Keep
+    // searching both copies whenever either copy needs correction.
+    if (first==second) {
+        const unsigned value=format ? (first^0x5412)>>10 : first>>12;
+        if (value>=begin && value<end && words[value]==first) {
+            distance=0;
+            return static_cast<int>(value);
+        }
+    }
     for (unsigned value=begin; value<end; ++value) {
-        const unsigned encoded = format ? (bch_word(value,10,0x537)^0x5412)
-                                        : bch_word(value,12,0x1f25);
+        const unsigned encoded = words[value];
         const unsigned current = std::min(weight(first^encoded), weight(second^encoded));
         if (current < distance) { distance=current; selected=static_cast<int>(value); tied=false; }
         else if (current == distance) tied=true;
@@ -240,10 +262,13 @@ DecodeResult decode_grid(GridView grid, const Options& options) {
     if (grid.stride<grid.size || grid.data_size<grid.size ||
         grid.size-1>(grid.data_size-grid.size)/grid.stride)
         return failure(Error::invalid_input,"Grid buffer/stride is shorter than its dimensions");
-    for (std::size_t y=0; y<grid.size; ++y)
-        for (std::size_t x=0; x<grid.size; ++x)
-            if (grid.data[y*grid.stride+x]>1)
-                return failure(Error::invalid_input,"Grid modules must be exactly zero or one");
+    for (std::size_t y=0; y<grid.size; ++y) {
+        const auto* row=grid.data+y*grid.stride;
+        unsigned bits=0;
+        for (std::size_t x=0; x<grid.size; ++x) bits|=row[x];
+        if (bits>1)
+            return failure(Error::invalid_input,"Grid modules must be exactly zero or one");
+    }
     DecodeResult best=failure(Error::format,"No orientation produced decodable format information");
     std::size_t attempts=0;
     try {
