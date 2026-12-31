@@ -68,6 +68,9 @@ def subset_equal(actual, expected):
 
 
 def compare(got, expected, policy):
+    # A typo must never turn an exact byte check into an allowed rejection.
+    if policy not in ('exact', 'recover_or_reject'):
+        raise ValueError(f'Unknown payload comparison policy: {policy!r}')
     gc, ec = collections.Counter(got), collections.Counter(expected)
     correct = sum((gc & ec).values())
     false = sum((gc - ec).values())

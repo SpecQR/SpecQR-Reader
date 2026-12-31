@@ -235,6 +235,14 @@ class EvaluatorGateTests(unittest.TestCase):
                                     symbols=(),policy='recover_or_reject',reference=())
         self.assertEqual(status,0);self.assertTrue(report['gate']['passed'])
 
+    def test_unknown_policy_cannot_allow_missing_bytes(self):
+        for policy in ('excat', None):
+            with self.subTest(policy=policy):
+                status,report=self.run_case(f'unknown-policy-{policy}',returncode=2,ok=False,
+                                            error='ecc',symbols=(),policy=policy,reference=())
+                self.assert_rejected(status,report,'product')
+                self.assert_rejected(status,report,'reference')
+
     def test_invalid_negative_status(self):
         status,report=self.run_case('negative-inconsistent-exit',returncode=0,ok=False,error='not_found',
                                     symbols=(),expected=(),reference=())

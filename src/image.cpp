@@ -2,6 +2,7 @@
 #include "image_filters.hpp"
 #include "image_finders.hpp"
 #include "image_sampling.hpp"
+#include "internal.hpp"
 #include <limits>
 #include <new>
 #include <utility>
@@ -206,8 +207,11 @@ bool Search::attempt(const Map& map, const GridSamples& grid, Sampling mode) {
     }
     Options grid_options = options;
     grid_options.try_invert = false;
-    DecodeResult decoded =
-        decode_grid({modules.data(), std::size_t(n), std::size_t(n), modules.size()}, grid_options);
+    // Let read_image report allocation failure, even if it happens inside
+    // grid decoding. A configured grid limit only truncates this candidate.
+    DecodeResult decoded = detail::decode_grid_impl(
+        {modules.data(), std::size_t(n), std::size_t(n), modules.size()}, grid_options);
+    if (decoded.error == Error::resource_limit) budget.clipped = true;
     const auto set_corners = [&](Corners& corners) {
         const Point boundaries[] = {{0, 0}, {double(n), 0}, {double(n), double(n)}, {0, double(n)}};
         const Projector projector(map);
@@ -697,6 +701,18 @@ static void search_image(ImageView gray, const Options& options, Budget& budget,
         // Resized passes are only entered with an empty result. Keep their
         // whole search in raster coordinates, then undo the pixel-center
         // transform exactly once, even on a partial or limited result.
+        struct RestoreInputCoordinates {
+            ImageResult& result;
+            int sx, sy;
+            ~RestoreInputCoordinates() noexcept {
+                if (sx == 1 && sy == 1) return;
+                for (auto& symbol : result.symbols)
+                    for (auto& p : symbol.corners) {
+                        p.x = (p.x + .5) / sx - .5;
+                        p.y = (p.y + .5) / sy - .5;
+                    }
+            }
+        } restore{result, sx, sy};
         auto more = [&]() { return resized ? result.symbols.empty() : search.needs_retry(); };
         bool keep = search.scan(stage, false, Search::Pass::fallback) && more();
         if (keep && options.try_invert) {
@@ -704,12 +720,6 @@ static void search_image(ImageView gray, const Options& options, Budget& budget,
                 pixel ^= 1;
             keep = search.scan(stage, true, Search::Pass::fallback) && more();
         }
-        if (resized)
-            for (auto& symbol : result.symbols)
-                for (auto& p : symbol.corners) {
-                    p.x = (p.x + .5) / sx - .5;
-                    p.y = (p.y + .5) / sy - .5;
-                }
         return keep;
     };
     const int midpoint = int((split + first_light) / 2);

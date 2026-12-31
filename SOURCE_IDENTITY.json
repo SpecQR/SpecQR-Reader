@@ -1,7 +1,7 @@
 {
   "product": "SpecQR Reader",
   "version": "0.1.1",
-  "runtime_identity": "Image-search accuracy revision based on the optimized Reader 3b7dc6e91552ddb8834f810d497523ca018f0a9b. The C++ API, native CLI, sampled-grid decoder, error correction and payload validation are unchanged.",
+  "runtime_identity": "Final review of image-search revision 7548144c3a9218815a55274e2be972cdd891b122, based on the optimized Reader 3b7dc6e91552ddb8834f810d497523ca018f0a9b. Image resource errors and partial-result coordinates are corrected. The public header, CLI, error correction and payload validation are unchanged.",
   "files": [
     {
       "path": "include/specqr/reader.hpp",
@@ -15,13 +15,13 @@
     },
     {
       "path": "src/grid.cpp",
-      "sha256": "cb3a95004479bc043a51f142bfe2f3967dfe2be340538dd924e3225fbc6ae4a6",
-      "bytes": 12674
+      "sha256": "77f5e33e6aed3566392cd692b6fb0a87edce537a627b036704b60c4ac9328829",
+      "bytes": 12772
     },
     {
       "path": "src/image.cpp",
-      "sha256": "d8a4f055dae469c4d84a35bc1fcf24ce810b13caa1801248d94258a6208c64bc",
-      "bytes": 42179
+      "sha256": "d073bd8894510c0084deecbd4610fcd716af70d5de948a6a47299b21dd9b30a1",
+      "bytes": 42684
     },
     {
       "path": "src/image_filters.hpp",
@@ -45,8 +45,8 @@
     },
     {
       "path": "src/internal.hpp",
-      "sha256": "20523cff6ce56481f3edc1d75afc189762bf6107ee894e056c92203a4c39c984",
-      "bytes": 253
+      "sha256": "0618c838a360cd5750807b8ec1294f80a024e0614790d9bdd490a15ffccf89c6",
+      "bytes": 401
     },
     {
       "path": "src/payload.cpp",

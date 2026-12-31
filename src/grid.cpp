@@ -252,7 +252,7 @@ int progress(Error error) {
 }
 } // namespace
 
-DecodeResult decode_grid(GridView grid, const Options& options) {
+DecodeResult detail::decode_grid_impl(GridView grid, const Options& options) {
     // Validate lengths before any pointer arithmetic. Work is intrinsically
     // bounded by Model 2's 177x177 modules and at most 16 orientation/polarity tries.
     if (!grid.data || grid.size<21 || grid.size>177 || (grid.size-17)%4!=0)
@@ -271,20 +271,24 @@ DecodeResult decode_grid(GridView grid, const Options& options) {
     }
     DecodeResult best=failure(Error::format,"No orientation produced decodable format information");
     std::size_t attempts=0;
+    for (unsigned invert=0; invert<=(options.try_invert?1U:0U); ++invert)
+        for (unsigned mirror=0; mirror<=(options.try_mirror?1U:0U); ++mirror)
+            for (unsigned rotation=0; rotation<4; ++rotation) {
+                if (attempts>=options.limits.max_grid_attempts)
+                    return failure(Error::resource_limit,"Grid orientation attempt limit reached");
+                ++attempts;
+                auto candidate=canonical_decode({grid,rotation,mirror!=0,invert!=0},options.diagnostics,options.strict_padding);
+                if (candidate) return candidate;
+                if (progress(candidate.error)>progress(best.error)) best=std::move(candidate);
+            }
+    return best;
+}
+
+DecodeResult decode_grid(GridView grid, const Options& options) {
     try {
-        for (unsigned invert=0; invert<=(options.try_invert?1U:0U); ++invert)
-            for (unsigned mirror=0; mirror<=(options.try_mirror?1U:0U); ++mirror)
-                for (unsigned rotation=0; rotation<4; ++rotation) {
-                    if (attempts>=options.limits.max_grid_attempts)
-                        return failure(Error::resource_limit,"Grid orientation attempt limit reached");
-                    ++attempts;
-                    auto candidate=canonical_decode({grid,rotation,mirror!=0,invert!=0},options.diagnostics,options.strict_padding);
-                    if (candidate) return candidate;
-                    if (progress(candidate.error)>progress(best.error)) best=std::move(candidate);
-                }
+        return detail::decode_grid_impl(grid, options);
     } catch (const std::bad_alloc&) {
         return failure(Error::resource_limit,"Allocation failed within bounded grid decoding");
     }
-    return best;
 }
 } // namespace specqr
