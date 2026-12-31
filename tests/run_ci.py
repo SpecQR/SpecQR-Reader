@@ -13,6 +13,18 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def check_installed_files(prefix):
+    """Compare installed headers and redistribution notices to the exact sources."""
+    checks = {'include/specqr/reader.hpp': 'include/specqr/reader.hpp'}
+    for source in ('LICENSE', 'third_party/notices/qrcode-8.2-LICENSE.txt',
+                   'third_party/notices/segno-1.6.6-LICENSE.txt'):
+        checks['share/licenses/SpecQRReader/' + Path(source).name] = source
+    for installed, source in checks.items():
+        if (prefix / installed).read_bytes() != (ROOT / source).read_bytes():
+            raise RuntimeError('Installed file differs from source: ' + installed)
+    print('installed-header-and-notices PASS', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--work-dir', type=Path, required=True, help='new directory outside the source tree')
@@ -46,9 +58,11 @@ def main():
         run('build',[args.cmake,'--build',work/'build','--config','Release','--parallel','2'])
         # -C works for both single- and multi-configuration generators.
         run('ctest',[args.ctest,'-C','Release','--output-on-failure','--timeout','120'],cwd=work/'build')
+        run('benchmark-controls',[sys.executable,'-B',ROOT/'tests/benchmark_gate_tests.py'])
         run('evaluator-controls',[sys.executable,'-B',ROOT/'tests/evaluator_gate_tests.py','--output',work/'evaluator-gate.json'])
         run('install',[args.cmake,'--install',work/'build','--config','Release','--prefix',work/'installed'])
         (work/'installed').rename(work/'relocated')
+        check_installed_files(work / 'relocated')
         detached=work/'detached-consumer'
         shutil.copytree(ROOT/'tests/consumer',detached)
         shutil.copyfile(ROOT/'fixtures/grids/segno-v01-H-m0.grid',detached/'sample.grid')

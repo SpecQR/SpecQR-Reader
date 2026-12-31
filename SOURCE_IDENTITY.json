@@ -1,7 +1,7 @@
 {
   "product": "SpecQR Reader",
   "version": "0.1.1",
-  "runtime_identity": "Identical to accepted October10 image implementation; publication preparation changes build/development support and documentation only.",
+  "runtime_identity": "Final review of image-search revision 7548144c3a9218815a55274e2be972cdd891b122, based on the optimized Reader 3b7dc6e91552ddb8834f810d497523ca018f0a9b. Image resource errors and partial-result coordinates are corrected. The public header, CLI, error correction and payload validation are unchanged.",
   "files": [
     {
       "path": "include/specqr/reader.hpp",
@@ -15,18 +15,38 @@
     },
     {
       "path": "src/grid.cpp",
-      "sha256": "adffa496b264d34aee7c49bb1c516f551cbc442184facd24d9320b4893dad61c",
-      "bytes": 11799
+      "sha256": "77f5e33e6aed3566392cd692b6fb0a87edce537a627b036704b60c4ac9328829",
+      "bytes": 12772
     },
     {
       "path": "src/image.cpp",
-      "sha256": "6ad93f6c6906d04d267a470a9c1afd681f87577c4a19659adb1cda4b3d4f3df1",
-      "bytes": 25192
+      "sha256": "d073bd8894510c0084deecbd4610fcd716af70d5de948a6a47299b21dd9b30a1",
+      "bytes": 42684
+    },
+    {
+      "path": "src/image_filters.hpp",
+      "sha256": "715a7072b15ba6e18ce1fc0e53cb17fd0e2f30d1c7842d211b67453e1b4f7ff3",
+      "bytes": 18387
+    },
+    {
+      "path": "src/image_finders.hpp",
+      "sha256": "734fd196aa161dd2fbc7a5d56dfbfb3cdcf88f230f8f3b7097e499c834ca41db",
+      "bytes": 14299
+    },
+    {
+      "path": "src/image_sampling.hpp",
+      "sha256": "f1adbf0430055463f2a919ea3f114a4bd406fee174026ae2d2d8e2a39e4d2a74",
+      "bytes": 35809
+    },
+    {
+      "path": "src/image_types.hpp",
+      "sha256": "5dec829c7c4fc943631abfbe58c794f4b90ca189eb420362ebdbad531d73f617",
+      "bytes": 2371
     },
     {
       "path": "src/internal.hpp",
-      "sha256": "20523cff6ce56481f3edc1d75afc189762bf6107ee894e056c92203a4c39c984",
-      "bytes": 253
+      "sha256": "0618c838a360cd5750807b8ec1294f80a024e0614790d9bdd490a15ffccf89c6",
+      "bytes": 401
     },
     {
       "path": "src/payload.cpp",
@@ -40,8 +60,8 @@
     },
     {
       "path": "src/rs.cpp",
-      "sha256": "174433fcabab4adc07a5f72bc7eb3883204a879d866a84065db48d447960e402",
-      "bytes": 4815
+      "sha256": "cb0d7423d59f01ea82b0576dc913c18e282aa640a1e122335965d3dc28cacfab",
+      "bytes": 5113
     },
     {
       "path": "tools/reader_cli.cpp",

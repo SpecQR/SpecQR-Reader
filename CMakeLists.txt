@@ -5,6 +5,10 @@ option(SPECQR_BUILD_EXAMPLES "Build public API example" ON)
 option(SPECQR_BUILD_TESTS "Build standalone offline tests" OFF)
 add_library(specqr_reader src/grid.cpp src/rs.cpp src/payload.cpp src/image.cpp src/common.cpp)
 target_compile_features(specqr_reader PUBLIC cxx_std_17)
+# Fused multiply-add at pixel boundaries can change sampling diagnostics.
+if(CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|Clang|GNU)$")
+  set_property(SOURCE src/image.cpp APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
+endif()
 target_include_directories(specqr_reader PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
 if(SPECQR_BUILD_TOOLS)
   add_executable(specqr-reader tools/reader_cli.cpp)
@@ -27,6 +31,12 @@ if(SPECQR_BUILD_TESTS)
     endif()
     add_test(NAME ${name} COMMAND ${name})
   endforeach()
+  add_executable(image_accuracy_tests tests/image_accuracy_tests.cpp)
+  target_link_libraries(image_accuracy_tests PRIVATE specqr_reader)
+  add_test(NAME image_accuracy_tests COMMAND image_accuracy_tests
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/grids/segno-v01-H-m0.grid
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/grids/specqr-v20-M-m3.grid
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/grids/specqr-v40-Q-m2.grid)
   add_executable(grid_padding_tests tests/grid_padding_tests.cpp)
   target_link_libraries(grid_padding_tests PRIVATE specqr_reader)
   if(MSVC)
@@ -34,7 +44,9 @@ if(SPECQR_BUILD_TESTS)
   else()
     target_compile_options(grid_padding_tests PRIVATE -UNDEBUG)
   endif()
-  add_test(NAME grid_padding_tests COMMAND grid_padding_tests ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/grids/segno-v01-H-m0.grid)
+  add_test(NAME grid_padding_tests COMMAND grid_padding_tests
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/grids/segno-v01-H-m0.grid
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/grids/specqr-v20-M-m3.grid)
 endif()
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
@@ -42,5 +54,9 @@ configure_package_config_file(cmake/SpecQRReaderConfig.cmake.in ${CMAKE_CURRENT_
 write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/SpecQRReaderConfigVersion.cmake VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
 install(TARGETS specqr_reader EXPORT SpecQRReaderTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES LICENSE
+  third_party/notices/qrcode-8.2-LICENSE.txt
+  third_party/notices/segno-1.6.6-LICENSE.txt
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/SpecQRReader)
 install(EXPORT SpecQRReaderTargets NAMESPACE SpecQR:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/SpecQRReader)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/SpecQRReaderConfig.cmake ${CMAKE_CURRENT_BINARY_DIR}/SpecQRReaderConfigVersion.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/SpecQRReader)

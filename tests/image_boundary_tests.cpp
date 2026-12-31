@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <limits>
+#include <string>
 #include <vector>
 
 namespace {
@@ -49,6 +50,12 @@ void exact(const specqr::ImageResult& result,std::size_t count) {
         for(auto p:symbol.corners)check(std::isfinite(p.x)&&std::isfinite(p.y),"Finite image corners");
     }
 }
+std::vector<std::string> finder_passes(const specqr::ImageResult& result) {
+    std::vector<std::string> passes;
+    for(const auto& entry:result.trace)
+        if(entry.stage=="image.finders") passes.push_back(entry.detail);
+    return passes;
+}
 }
 
 int main() {
@@ -90,16 +97,56 @@ int main() {
     exact(specqr::read_image(rgb.view()),1);
     auto short_view=rgb.view();short_view.data_size=(rgb.height-1)*rgb.stride+rgb.width*3;exact(specqr::read_image(short_view),1);
     --short_view.data_size;check(specqr::read_image(short_view).error==specqr::Error::invalid_input,"Exact last-row extent checked");
+    specqr::Options traced;traced.diagnostics=true;
+    // Odd dimensions and stride, no final padding. The last black run of
+    // the top-right finder ends at the last pixel in the row.
+    for(unsigned scale:{2U,4U}) {
+        Canvas edge(31+21*scale,133,1,9);edge.symbol(31,27,0,false,false,scale);
+        for(unsigned y=0;y<edge.height;++y) {
+            auto* row=edge.bytes.data()+std::size_t(y)*edge.stride;
+            for(unsigned x=0;x<edge.width;++x) row[x]=row[x]?205:33;
+            std::fill(row+edge.width,row+edge.stride,0);
+        }
+        edge.bytes.resize((edge.height-1)*edge.stride+edge.width);
+        const auto result=specqr::read_image(edge.view(),traced);exact(result,1);
+        check(finder_passes(result)==std::vector<std::string>{
+            "global: candidates=3, triples=3","local: candidates=3, triples=3"},
+            "Two-tone raster retains both passes");
+        check(!result.work_limit_reached,"Identical passes do not add a second symbol");
+        // A third intensity can appear even in the last pixel of a frame.
+        edge.bytes.back()=134;
+        exact(specqr::read_image(edge.view(),traced),1);
+        auto truncated=edge.view();--truncated.data_size;
+        check(specqr::read_image(truncated).error==specqr::Error::invalid_input,"Truncated gray row rejected");
+    }
+    // A global split loses the symbol. The local pass must still rescan
+    // partial tiles and find it on a sloping background.
+    Canvas shaded(121,119,1,13);shaded.symbol(17,17);
+    for(unsigned y=0;y<shaded.height;++y)for(unsigned x=0;x<shaded.width;++x) {
+        auto& value=shaded.bytes[std::size_t(y)*shaded.stride+x];
+        value=std::uint8_t(16+150*x/shaded.width+(value?50:0));
+    }
+    const auto local=specqr::read_image(shaded.view(),traced);exact(local,1);
+    check(finder_passes(local)==std::vector<std::string>{
+        "global: candidates=0, triples=0","local: candidates=3, triples=3"},
+        "Local threshold recovers the shaded symbol");
     specqr::Options maximum;const auto huge=std::numeric_limits<std::size_t>::max();
     maximum.limits={huge,huge,huge,huge,huge};
     std::uint8_t byte=255;
     check(specqr::read_image({&byte,32769,21,32769,1,32769*21},maximum).error==specqr::Error::resource_limit,"Hard dimension cap before buffer reads");
     check(specqr::read_image({&byte,8193,8193,8193,1,std::size_t(8193)*8193},maximum).error==specqr::Error::resource_limit,"Hard pixel cap before buffer reads");
     check(specqr::read_image({&byte,huge,2,huge,3,huge},maximum).error==specqr::Error::invalid_input,"RGB multiplication overflow rejected");
+    inversion.diagnostics=true;
     for(unsigned value:{0U,127U,255U}){
         Canvas blank(21,21);std::fill(blank.bytes.begin(),blank.bytes.end(),static_cast<std::uint8_t>(value));
         const auto result=specqr::read_image(blank.view(),inversion);
         check(!result&&result.symbols.empty()&&result.error==specqr::Error::not_found,"Uniform minimum-size image has no false decode");
+        check(finder_passes(result)==std::vector<std::string>{
+            "global: candidates=0, triples=0","local: candidates=0, triples=0",
+            "global inverted: candidates=0, triples=0","local inverted: candidates=0, triples=0"},
+            "Uniform image retains all requested diagnostic passes");
+        check(!result.work_limit_reached && result.trace.back().stage=="image.work" &&
+              result.trace.back().detail=="grid attempts=0, sample probes=0","Uniform pass does not spend sampling budget");
     }
     std::cout<<"image_boundary_tests checks="<<checks<<" passed\n";
 }
