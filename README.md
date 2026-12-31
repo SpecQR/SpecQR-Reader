@@ -6,9 +6,13 @@ English entry points: [build commands](#build-and-test), [API contract and examp
 
 SpecQR Reader は、QR Code Model 2 を対象とする実験段階の Reader です。新規に作成したコードと文書を MIT ライセンスで公開しています。入力サイズと処理量に上限を設け、独立した実装によるフィクスチャ確認とネイティブ環境での移植性検証を行っています。ただし、QR 仕様全体への適合、形式的な正しさ、あらゆる写真からの確実な読み取りを保証するものではありません。
 
-このソースは、[ブラウザー実験版の PR #2](https://github.com/SpecQR/SpecQR-Reader/pull/2) に、高速化と画像探索の改良を順に重ねたものです。C++ の公開ヘッダー、CLI の入出力形式、既定の探索上限を維持しています。ブラウザーでも同じ C++ の復号処理を使います。[変更の順序と検証範囲](docs/validation.md#revisions) から各段階のソースを確認できます。
+このソースは、[ブラウザー実験版の PR #2](https://github.com/SpecQR/SpecQR-Reader/pull/2) に高速化と画像探索の改良を重ね、[統合版 c88124f](https://github.com/SpecQR/SpecQR-Reader/commit/c88124f0f8a452551a4eb7a8ee713ef1b0e67cee) からさらに計算とメモリー確保の重複を減らしたものです。C++ の公開ヘッダー、CLI の入出力形式、既定の探索上限を維持しています。ブラウザーでも同じ C++ の復号処理を使います。[変更の順序と検証範囲](docs/validation.md#revisions) から各段階のソースを確認できます。
 
 ## 読み取り速度と精度
+
+[統合版 c88124f からの処理時間とメモリー使用量の改善](docs/efficiency.md) では、コードのない背景、ほかのバーコード、小さなコード、ぼけ、複数のコードを含む画像を比較しています。探索上限、入力解像度、受け入れ条件は維持しました。手元でも [同じ入力を使った比較](docs/efficiency.md#reproduce) ができます。
+
+以下は統合前の各段階の結果です。
 
 | 比較 | 入力と測定対象 | 変更前 → 変更後 |
 | --- | --- | ---: |

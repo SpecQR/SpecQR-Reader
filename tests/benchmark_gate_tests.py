@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check what the optional image-search comparison may and may not ignore."""
 from copy import deepcopy
+import json
 from pathlib import Path
 import sys
 import unittest
@@ -39,6 +40,45 @@ def compare(before, after, *, allow=True, grid=False, expected=('00ff00',), chan
 
 
 class BenchmarkGate(unittest.TestCase):
+    def test_allocation_probe_must_match_cli(self):
+        path = bench.GRIDS / 'segno-v01-H-m0.grid'
+        expected = sample()
+        counts = dict(calls=5, requested_bytes=800, peak_live_bytes=540)
+        valid = dict(**counts, symbols=['00ff00'], error='none', work_limit_reached=False)
+        with patch.object(bench.subprocess, 'check_output', return_value=json.dumps(valid)):
+            self.assertEqual(bench.allocation_sample('probe', path, (), expected), counts)
+        for key, value in [('symbols', ['00ff']), ('error', 'resource_limit'),
+                           ('work_limit_reached', True), ('work_limit_reached', 0),
+                           ('calls', -1), ('calls', True), ('requested_bytes', 500),
+                           ('requested_bytes', 0), ('peak_live_bytes', -1), ('peak_live_bytes', 0)]:
+            invalid = dict(valid)
+            invalid[key] = value
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                with patch.object(bench.subprocess, 'check_output', return_value=json.dumps(invalid)):
+                    bench.allocation_sample('probe', path, (), expected)
+
+    def test_wasm_requires_both_complete_cli_results_and_valid_timings(self):
+        path = bench.GRIDS / 'segno-v01-H-m0.grid'
+        expected = (sample(), sample())
+        valid = dict(result=sample(), samples_ms=[0.5, 1.5], heap_bytes=33554432)
+
+        def measure(observed):
+            with patch.object(bench.subprocess, 'check_output', return_value=json.dumps(observed)):
+                return bench.wasm_samples(('a', 'b'), path, (), expected, 2)
+
+        self.assertEqual(measure([valid, valid])["candidate_wasm"]["median_ms"], 1)
+        with self.assertRaises(RuntimeError):
+            measure([valid])
+        different = sample()
+        different['symbols'][0]['corners'][0][0] = 2
+        for field, value in [('result', different), ('samples_ms', [0.5]), ('samples_ms', [0, 1]),
+                             ('samples_ms', [True, 1]), ('samples_ms', [1, float('nan')]),
+                             ('heap_bytes', 0)]:
+            broken = {**valid, field: value}
+            for pair in ([broken, valid], [valid, broken]):
+                with self.subTest(field=field), self.assertRaises(RuntimeError):
+                    measure(pair)
+
     def test_record_image_search_changes_only_when_requested(self):
         a, b = sample(), sample()
         b['work_limit_reached'] = True

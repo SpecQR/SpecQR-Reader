@@ -50,6 +50,14 @@ def main():
             sys.stderr.write(result.stdout+result.stderr)
             raise RuntimeError(label+' failed')
 
+    def built(name):
+        # CMake's single- and multi-configuration generators use different paths.
+        filename = name + ('.exe' if sys.platform == 'win32' else '')
+        for folder in (work/'build', work/'build'/'Release'):
+            if (folder/filename).is_file():
+                return folder/filename
+        raise FileNotFoundError(filename)
+
     try:
         run('cmake-version',[args.cmake,'--version'])
         run('ctest-version',[args.ctest,'--version'])
@@ -59,6 +67,12 @@ def main():
         # -C works for both single- and multi-configuration generators.
         run('ctest',[args.ctest,'-C','Release','--output-on-failure','--timeout','120'],cwd=work/'build')
         run('benchmark-controls',[sys.executable,'-B',ROOT/'tests/benchmark_gate_tests.py'])
+        # Self-compare the actual CLI and probe. Check outputs with and without
+        # tracing, but never use a runner's speed or allocator as a threshold.
+        cli, probe = built('specqr-reader'), built('benchmark_allocations')
+        run('benchmark-probes', [sys.executable, '-B', ROOT/'tools/benchmark_reader.py',
+                                 cli, cli, '--squares', '--include-limits', '--rounds', '1',
+                                 '--allocation-probes', probe, probe, '--json', work/'probes.json'])
         run('evaluator-controls',[sys.executable,'-B',ROOT/'tests/evaluator_gate_tests.py','--output',work/'evaluator-gate.json'])
         run('install',[args.cmake,'--install',work/'build','--config','Release','--prefix',work/'installed'])
         (work/'installed').rename(work/'relocated')

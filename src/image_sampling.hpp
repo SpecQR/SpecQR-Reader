@@ -1,6 +1,8 @@
 #pragma once
 #include "image_types.hpp"
 #include "qr_tables.hpp"
+#include <functional>
+#include <limits>
 #include <queue>
 #include <utility>
 
@@ -43,107 +45,215 @@ struct Projector {
     explicit Projector(const Map& m)
         : m(m), a{(1 + m.g) * m.tr.x - m.tl.x, (1 + m.g) * m.tr.y - m.tl.y},
           b{(1 + m.h) * m.bl.x - m.tl.x, (1 + m.h) * m.bl.y - m.tl.y} {}
-    bool project(double u, double v, Point& out) const {
-        const double d = 1 + m.g * u + m.h * v;
-        if (!std::isfinite(d) || d < .15) return false;
-        out.x = (m.tl.x + u * a.x + v * b.x) / d;
-        out.y = (m.tl.y + u * a.y + v * b.y) / d;
+    // Keep the parenthesization of the homography. A column supplies the
+    // first two terms of each sum, so a row only adds the final term.
+    struct Term {
+        double x, y, d;
+    };
+    struct Samples {
+        Term center, low, high;
+    };
+    Term column(double u) const { return {m.tl.x + u * a.x, m.tl.y + u * a.y, 1 + m.g * u}; }
+    Term row(double v) const { return {v * b.x, v * b.y, m.h * v}; }
+    Samples column(const GridSamples::Axis& u) const {
+        return {column(u.center), column(u.low), column(u.high)};
+    }
+    Samples row(const GridSamples::Axis& v) const { return {row(v.center), row(v.low), row(v.high)}; }
+    static Point numerator(Term u, Term v) { return {u.x + v.x, u.y + v.y}; }
+    static bool project(Term u, Term v, Point& out) {
+        const double d = u.d + v.d;
+        // Reject non-finite denominators as well as near-singular maps.
+        if (!(d >= .15 && d <= std::numeric_limits<double>::max())) return false;
+        const Point p = numerator(u, v);
+        out = {p.x / d, p.y / d};
         return true;
     }
+    bool project(double u, double v, Point& out) const { return project(column(u), row(v), out); }
     bool point(double x, double y, Point& out) const {
         return project((x - 3.5) / m.span, (y - 3.5) / m.span, out) && std::isfinite(out.x) &&
                std::isfinite(out.y);
     }
-    int pixel(const Raster& r, double u, double v) const {
-        Point p;
-        if (!project(u, v, p)) return -1;
+    static int nearest(const Raster& r, Point p) {
         // Check before converting. This rejects NaNs as well as samples
         // outside the raster, and truncation then equals floor(p + .5).
         const double x = p.x + .5, y = p.y + .5;
         if (!(x >= 0 && y >= 0 && x < r.width && y < r.height)) return -1;
-        return r.pixels[std::size_t(y) * r.width + std::size_t(x)];
+        // hard_pixels bounds the index including expanded rasters.
+        return r.pixels[std::uint32_t(y) * r.width + std::uint32_t(x)];
+    }
+    int pixel(const Raster& r, double u, double v) const {
+        Point p;
+        return project(u, v, p) ? nearest(r, p) : -1;
+    }
+    static unsigned errors(const Raster& r, const Samples& u, const Samples& v, bool expected) {
+        auto wrong = [&](const Term& x, const Term& y) {
+            Point p;
+            return !project(x, y, p) || nearest(r, p) != expected;
+        };
+        return wrong(u.center, v.center) + wrong(u.low, v.center) + wrong(u.high, v.center) +
+               wrong(u.center, v.low) + wrong(u.center, v.high);
     }
     unsigned errors(const Raster& r, const GridSamples::Axis& u, const GridSamples::Axis& v,
                     bool expected) const {
-        return (pixel(r, u.center, v.center) != expected) + (pixel(r, u.low, v.center) != expected) +
-               (pixel(r, u.high, v.center) != expected) + (pixel(r, u.center, v.low) != expected) +
-               (pixel(r, u.center, v.high) != expected);
+        return errors(r, column(u), row(v), expected);
     }
 };
 // A finder square and its two inward separators, viewed from its corner.
 inline bool finder_bit(int x, int y) {
     return x < 7 && y < 7 && (x == 0 || x == 6 || y == 0 || y == 6 || (x >= 2 && x <= 4 && y >= 2 && y <= 4));
 }
+// A repeated map can face a tighter score bound. Remember the cumulative
+// mismatches at each possible stopping point, not just the final score.
+// Replay then charges exactly the same probes as a fresh comparison.
+struct ScoreHistory {
+    struct Checkpoint {
+        std::uint16_t wrong, probes;
+    };
+    // Eight finder rows, then one check per eight timing positions.
+    // Even version 40 has only 2695 probes in a full score.
+    std::array<Checkpoint, 8 + (177 - 16) / 8> rows;
+    int count;
+    unsigned total;
+    double value;
+    double replay(double cutoff, Budget& budget) const {
+        for (int i = 0; i < count; ++i) {
+            if (rows[i].wrong >= cutoff) {
+                budget.probes += rows[i].probes;
+                return 1;
+            }
+        }
+        budget.probes += total;
+        return value;
+    }
+};
+inline double score_cutoff(int n, double bound) {
+    return bound * (5 * (3 * 64 + 2 * (n - 16) + (n > 21 ? 25 : 0)));
+}
+
 // A search comparison needs only a strict improvement. Stop when even
 // perfect remaining probes could not beat its bound. Report the probes
-// actually made to the shared budget. Ordinary scoring has no early exit.
+// through this stopping point to the shared budget. Full scoring has no early exit.
 inline double pattern_score(const Raster& r, const Map& map, const GridSamples& grid, Budget& budget,
-                            double bound = 2) {
+                            double bound = 2, ScoreHistory* history = nullptr) {
     const int n = grid.size;
     const Projector projector(map);
     unsigned wrong = 0, total = 0;
-    const double cutoff = bound * (5 * (3 * 64 + 2 * (n - 16) + (n > 21 ? 25 : 0)));
-    auto stop = [&]() {
-        if (wrong < cutoff) return false;
+    const double cutoff = score_cutoff(n, bound);
+    if (history) history->count = 0;
+    auto finish = [&](double value) {
+        if (history) {
+            history->total = total;
+            history->value = value;
+        }
         budget.probes += total;
-        return true;
+        return value;
+    };
+    auto stop = [&]() {
+        if (history)
+            history->rows[history->count++] = {std::uint16_t(wrong), std::uint16_t(total)};
+        return wrong >= cutoff;
     };
     auto check = [&](int x, int y, bool expected) {
         wrong += projector.errors(r, grid.axis[x], grid.axis[y], expected);
         total += 5;
     };
-    // Each finder and its inner two separators form the same 8 by 8
-    // pattern when traversed inward from the three image-grid corners.
+    // Each finder and its separators form an 8 by 8 pattern. The three
+    // corners use the same 16 columns, and just two rows at each step.
+    std::array<Projector::Samples, 8> left, right;
+    for (int i = 0; i < 8; ++i) {
+        left[i] = projector.column(grid.axis[i]);
+        right[i] = projector.column(grid.axis[n - 1 - i]);
+    }
     for (int y = 0; y < 8; ++y) {
+        const auto top = projector.row(grid.axis[y]);
+        const auto bottom = projector.row(grid.axis[n - 1 - y]);
         for (int x = 0; x < 8; ++x) {
             const bool expected = finder_bit(x, y);
-            check(x, y, expected);
-            check(n - 1 - x, y, expected);
-            check(x, n - 1 - y, expected);
+            wrong += Projector::errors(r, left[x], top, expected);
+            wrong += Projector::errors(r, right[x], top, expected);
+            wrong += Projector::errors(r, left[x], bottom, expected);
+            total += 15;
         }
-        if (stop()) return 1;
+        if (stop()) return finish(1);
     }
+    const auto timing = projector.row(grid.axis[6]);
     for (int t = 8; t < n - 8; ++t) {
-        check(t, 6, (t & 1) == 0);
-        check(6, t, (t & 1) == 0);
-        if ((t & 7) == 7 && stop()) return 1;
+        const bool expected = (t & 1) == 0;
+        wrong += Projector::errors(r, projector.column(grid.axis[t]), timing, expected);
+        wrong += Projector::errors(r, left[6], projector.row(grid.axis[t]), expected);
+        total += 10;
+        if ((t & 7) == 7 && stop()) return finish(1);
     }
     if (n > 21)
         for (int y = -2; y <= 2; ++y)
             for (int x = -2; x <= 2; ++x)
                 check(n - 7 + x, n - 7 + y, std::abs(x) == 2 || std::abs(y) == 2 || (x == 0 && y == 0));
-    budget.probes += total;
-    return total ? double(wrong) / total : 1;
+    return finish(total ? double(wrong) / total : 1);
 }
 // Avoid a full homography search for unlikely triples. This is strictly
 // a rejection filter; both the seeded projection and affine map get a vote.
 inline bool plausible(const Raster& r, Map seeded, Budget& budget, unsigned limit) {
-    auto check = [&](const Map& map) {
-        Projector p(map);
+    std::array<double, 8> axis;
+    for (int i = 0; i < 8; ++i) axis[i] = (i - 3) / seeded.span;
+    auto check = [&](auto pixel) {
         unsigned errors = 0;
         for (int y = 0; y < 8; ++y) {
             for (int x = 0; x < 8; ++x) {
-                const double u = (x - 3) / map.span, v = (y - 3) / map.span;
+                const double u = axis[x], v = axis[y];
                 const bool expected = finder_bit(x, y);
-                errors += p.pixel(r, u, v) != expected;
-                errors += p.pixel(r, 1 - u, v) != expected;
-                errors += p.pixel(r, u, 1 - v) != expected;
+                errors += pixel(u, v) != expected;
+                errors += pixel(1 - u, v) != expected;
+                errors += pixel(u, 1 - v) != expected;
             }
             budget.probes += 24;
             if (errors >= limit) return false;
         }
         return true;
     };
-    if (check(seeded)) return true;
+    const auto before = budget.probes;
+    const Projector p(seeded);
+    if (check([&](double u, double v) { return p.pixel(r, u, v); })) return true;
+    if (seeded.g == 0 && seeded.h == 0) {
+        // An identical second test would stop on the same row.
+        budget.probes += budget.probes - before;
+        return false;
+    }
+    // The affine denominator is exactly one for every sample.
     seeded.g = seeded.h = 0;
-    return check(seeded);
+    const Projector flat(seeded);
+    return check([&](double u, double v) {
+        return Projector::nearest(r, Projector::numerator(flat.column(u), flat.row(v)));
+    });
 }
 inline bool admissible(const Map& m) {
     return m.g >= -.65 && m.g <= 1.2 && m.h >= -.65 && m.h <= 1.2 && 1 + m.g + m.h > .3;
 }
 inline Map refine(const Raster& r, Map initial, const GridSamples& grid, Budget& budget, double& score) {
+    // Only g and h change within one refinement. Never reuse a close
+    // but distinct projection. Bounds can only tighten as the best score
+    // improves, so an earlier partial comparison always suffices.
+    struct Trial {
+        double g, h, bound;
+        ScoreHistory score;
+    };
+    std::array<Trial, 32> previous;
+    std::size_t used = 0, next_slot = 0;
+    auto evaluate = [&](const Map& m, double bound) {
+        for (std::size_t i = 0; i < used; ++i) {
+            const auto& t = previous[i];
+            if (t.g == m.g && t.h == m.h && bound <= t.bound)
+                return t.score.replay(score_cutoff(grid.size, bound), budget);
+        }
+        auto& t = previous[next_slot];
+        t.g = m.g;
+        t.h = m.h;
+        t.bound = bound;
+        next_slot = (next_slot + 1) % previous.size();
+        if (used < previous.size()) ++used;
+        return pattern_score(r, m, grid, budget, bound, &t.score);
+    };
     Map best = initial;
-    score = pattern_score(r, best, grid, budget);
+    score = evaluate(best, 2);
     for (double step : {0.16, 0.08, 0.04, 0.02, 0.01}) {
         if (score == 0) break;
         for (int iteration = 0; iteration < 3; ++iteration) {
@@ -156,7 +266,7 @@ inline Map refine(const Raster& r, Map initial, const GridSamples& grid, Budget&
                     m.g += dx * step;
                     m.h += dy * step;
                     if (!admissible(m)) continue;
-                    const double s = pattern_score(r, m, grid, budget, next_score);
+                    const double s = evaluate(m, next_score);
                     if (s + 1e-9 < next_score) {
                         next = m;
                         next_score = s;
@@ -286,48 +396,97 @@ inline Map refine_centers(const Raster& r, Map initial, const GridSamples& grid,
     }
     return best;
 }
+// A centered radial distortion uses both bows together. The
+// factor is zero at all three finder centers. The interior
+// alignment marks constrain it on the larger QR versions.
+struct Bend {
+    bool horizontal;
+    double along, across;
+    bool lens = false;
+    double shift_x = 0, shift_y = 0;
+    Point offset(double u, double v) const {
+        if (lens) {
+            // Subtract the affine part of a cubic radial displacement.
+            // The remaining terms vanish at the three finder centers.
+            // A displaced optical center adds two quadratic terms.
+            const double x = u * (1 - u), y = v * (1 - v);
+            const double bow = along * (x + y), shear = 2 * u * v;
+            return {(u - .5) * bow - shift_x * (3 * x + y) + shift_y * shear,
+                    (v - .5) * bow - shift_y * (3 * y + x) + shift_x * shear};
+        }
+        const double t = horizontal ? u : v;
+        const double bow = t * (1 - t);
+        return {(u - .5) * bow * (horizontal ? along : across),
+                (v - .5) * bow * (horizontal ? across : along)};
+    }
+};
+struct Displacement {
+    // Local phase needs a per-cell field. Curvature and lens distortion
+    // have an analytic offset, evaluated once when sampling the cell.
+    Bend bend{true, 0, 0};
+    // One contiguous plane per scan direction. The second is transposed.
+    std::vector<double> offsets;
+    Point phase_at(int x, int y, int n) const {
+        return {offsets[y * n + x], offsets[n * n + x * n + y]};
+    }
+    bool shifted = false;
+};
 // Estimate a small, smooth displacement of rows and columns from observed
 // edge positions, independently of the payload. A gently waving sheet need
 // not be described by one homography. In rectified coordinates a transition
 // should occur at an integral module boundary. Its fractional part measures
 // the local grid phase; circular averaging handles offsets near +/- 0.5.
-struct Displacement {
-    std::vector<Point> offsets;
-    bool shifted = false;
-};
 inline bool estimate_phase(const Raster& r, const Map& map, const GridSamples& grid, Budget& budget,
                            Displacement& field) {
     const int n = grid.size;
     const auto cost = std::uint64_t(16) * n * n;
     if (!budget.fits(cost)) return false;
     budget.probes += cost;
-    field.offsets.resize(n * n);
+    field.offsets.resize(2 * n * n);
     const Projector p(map);
     constexpr double d = .7071067811865475;
     constexpr Point phase[] = {{1, 0}, {d, d}, {0, 1}, {-d, d}, {-1, 0}, {-d, -d}, {0, -1}, {d, -d}};
+    std::vector<double> positions(8 * n);
+    for (int i = 0; i < n * 8; ++i)
+        positions[i] = ((i + .5) / 8 - 3.5) / map.span;
+    // The local vote needs only the preceding, current and following
+    // scanlines. The phase and strength maps are needed for the full flood.
+    std::vector<Point> cells(3 * n);
+    auto votes = [&](int line) { return cells.data() + (line % 3) * n; };
+    std::vector<double> strength(n * n);
+    std::vector<std::uint8_t> state(n * n);
+    using Entry = std::pair<double, int>;
+    std::vector<Entry> entries;
+    // Seed the queue storage once for both planes. It can grow normally.
+    entries.reserve(128);
+    std::priority_queue<Entry> work(std::less<Entry>{}, std::move(entries));
     for (bool horizontal : {true, false}) {
-        std::vector<Point> cells(n * n);
-        for (int line = 0; line < n; ++line) {
+        auto* raw = field.offsets.data() + (horizontal ? 0 : n * n);
+        auto scan = [&](int line) {
+            auto* current = votes(line);
+            std::fill_n(current, n, Point{});
             const double fixed = grid.axis[line].center;
             int prev = -1;
             for (int i = 0; i < n * 8; ++i) {
-                const double t = ((i + .5) / 8 - 3.5) / map.span;
+                const double t = positions[i];
                 const int value = horizontal ? p.pixel(r, t, fixed) : p.pixel(r, fixed, t);
                 if (value >= 0 && prev >= 0 && value != prev) {
-                    cells[line * n + i / 8].x += phase[i % 8].x;
-                    cells[line * n + i / 8].y += phase[i % 8].y;
+                    current[i / 8].x += phase[i % 8].x;
+                    current[i / 8].y += phase[i % 8].y;
                 }
                 prev = value;
             }
-        }
-        std::vector<double> raw(n * n), strength(n * n);
-        for (int line = 0; line < n; ++line)
+        };
+        scan(0);
+        for (int line = 0; line < n; ++line) {
+            if (line + 1 < n) scan(line + 1);
             for (int k = 0; k < n; ++k) {
                 double x = 0, y = 0;
                 for (int j = std::max(0, line - 1); j <= std::min(n - 1, line + 1); ++j) {
                     const int w = (j == line ? 2 : 1);
+                    const auto* row = votes(j);
                     for (int i = std::max(0, k - 3); i <= std::min(n - 1, k + 3); ++i) {
-                        const auto& vote = cells[j * n + i];
+                        const auto& vote = row[i];
                         x += vote.x * w;
                         y += vote.y * w;
                     }
@@ -336,21 +495,20 @@ inline bool estimate_phase(const Raster& r, const Map& map, const GridSamples& g
                 raw[line * n + k] = angle;
                 strength[line * n + k] = x * x + y * y;
             }
+        }
         // Flood out from known finder centers, visiting the most coherent
         // neighborhoods first to avoid accumulating a full-cell slip.
-        std::priority_queue<std::pair<double, int>> work;
-        std::vector<int> state(n * n, 0);
+        std::fill(state.begin(), state.end(), 0);
         for (int seed : {3 * n + 3, 3 * n + n - 4, (n - 4) * n + 3}) {
             state[seed] = 1;
             work.push({1e6, seed});
         }
         while (!work.empty()) {
             const int u = work.top().second;
-            const auto line = u / n, k = u % n;
+            const int k = u % n;
             work.pop();
             double sum = 0, weight = 0;
-            for (int v : {u - 1, u + 1, u - n, u + n}) {
-                if (v < 0 || v >= n * n || std::abs(v % n - k) > 1) continue;
+            auto visit = [&](int v) {
                 if (state[v] == 0) {
                     work.push({strength[v], v});
                     state[v] = 1;
@@ -358,16 +516,19 @@ inline bool estimate_phase(const Raster& r, const Map& map, const GridSamples& g
                     sum += raw[v] * (strength[v] + 1);
                     weight += strength[v] + 1;
                 }
-            }
+            };
+            if (k != 0) visit(u - 1);
+            if (k + 1 < n) visit(u + 1);
+            if (u >= n) visit(u - n);
+            if (u + n < n * n) visit(u + n);
             const double prior = weight ? sum / weight : 0;
             const double local = strength[u] < 4 ? prior : raw[u] + std::round(prior - raw[u]);
             raw[u] = std::clamp(local, -1.5, 1.5);
             state[u] = 2;
-            if (horizontal)
-                field.offsets[line * n + k].x = raw[u] / map.span;
-            else
-                field.offsets[k * n + line].y = raw[u] / map.span;
         }
+        // Neighbors need unscaled values until the flood is complete.
+        for (int i = 0; i < n * n; ++i)
+            raw[i] /= map.span;
     }
     return true;
 }
@@ -378,30 +539,6 @@ inline bool estimate_bend(const Raster& r, const Map& map, const GridSamples& gr
                           Displacement& field, bool radial) {
     const int n = grid.size;
     const Projector p(map);
-    // A centered radial distortion uses both bows together. The
-    // factor is zero at all three finder centers. The interior
-    // alignment marks constrain it on the larger QR versions.
-    struct Bend {
-        bool horizontal;
-        double along, across;
-        bool lens = false;
-        double shift_x = 0, shift_y = 0;
-        Point offset(double u, double v) const {
-            if (lens) {
-                // Subtract the affine part of a cubic radial displacement.
-                // The remaining terms vanish at the three finder centers.
-                // A displaced optical center adds two quadratic terms.
-                const double x = u * (1 - u), y = v * (1 - v);
-                const double bow = along * (x + y), shear = 2 * u * v;
-                return {(u - .5) * bow - shift_x * (3 * x + y) + shift_y * shear,
-                        (v - .5) * bow - shift_y * (3 * y + x) + shift_x * shear};
-            }
-            const double t = horizontal ? u : v;
-            const double bow = t * (1 - t);
-            return {(u - .5) * bow * (horizontal ? along : across),
-                    (v - .5) * bow * (horizontal ? across : along)};
-        }
-    };
     Bend best{true, 0, 0};
     double score = 1;
     auto evaluate = [&](const Bend& candidate) {
@@ -506,10 +643,7 @@ inline bool estimate_bend(const Raster& r, const Map& map, const GridSamples& gr
         }
     }
     if (score > .095) return false;
-    field.offsets.resize(n * n);
-    for (int y = 0; y < n; ++y)
-        for (int x = 0; x < n; ++x)
-            field.offsets[y * n + x] = best.offset(grid.axis[x].center, grid.axis[y].center);
+    field.bend = best;
     return true;
 }
 
@@ -518,14 +652,15 @@ inline bool estimate_bend(const Raster& r, const Map& map, const GridSamples& gr
 // measured intensities. This model has no access to the encoded bytes.
 constexpr int subdivisions = 4;
 constexpr int area_taps = subdivisions * subdivisions;
-inline bool integrate(ImageView gray, const Map& map, int n, int scale, bool inverted,
-                      std::vector<std::uint8_t>& modules) {
+template <class Index>
+inline bool integrate_samples(ImageView gray, const Map& map, int n, int scale, bool inverted,
+                              std::vector<std::uint8_t>& modules) {
     constexpr int taps = area_taps;
     const int area = n * n;
     const Projector p(map);
     const std::size_t pixels = gray.width * gray.height;
-    std::vector<int> indices(area * taps);
-    std::vector<float> signal(pixels), weights(pixels), error(pixels), levels(area);
+    std::vector<Index> indices(area * taps);
+    std::vector<float> signal(pixels), weights(pixels);
     int low = 255, high = 0;
     for (int y = 0; y < n; ++y)
         for (int x = 0; x < n; ++x) {
@@ -542,7 +677,7 @@ inline bool integrate(ImageView gray, const Map& map, int n, int scale, bool inv
                     low = std::min(low, value);
                     high = std::max(high, value);
                     weights[k] += 1;
-                    indices[first++] = k;
+                    indices[first++] = static_cast<Index>(k);
                 }
         }
     if (high - low < 48) return false;
@@ -555,24 +690,39 @@ inline bool integrate(ImageView gray, const Map& map, int n, int scale, bool inv
     // backproject the residual. The factor 1.6 relaxes the normalized
     // least-squares iteration. No new source pixels or decoder feedback
     // are involved, and all intensities stay within the observed range.
-    for (int iter = 0; iter < 20; ++iter) {
+    std::vector<float> levels(area), error(pixels);
+    auto update = [&](const std::vector<float>& residual) {
+        for (int j = 0; j < area; ++j) {
+            float mean = 0;
+            for (int t = 0; t < taps; ++t)
+                mean += residual[indices[j * taps + t]];
+            levels[j] = std::clamp(levels[j] + 1.6f * mean / taps, -1.f, 1.f);
+        }
+    };
+    // All initial levels are zero, so the first residual is the signal.
+    update(signal);
+    for (int iter = 1; iter < 20; ++iter) {
         std::fill(error.begin(), error.end(), 0);
         for (int j = 0; j < area; ++j)
             for (int t = 0; t < taps; ++t)
                 error[indices[j * taps + t]] += levels[j];
         for (std::size_t k = 0; k < pixels; ++k)
             error[k] = signal[k] - error[k] * weights[k];
-        for (int j = 0; j < area; ++j) {
-            float mean = 0;
-            for (int t = 0; t < taps; ++t)
-                mean += error[indices[j * taps + t]];
-            levels[j] = std::clamp(levels[j] + 1.6f * mean / taps, -1.f, 1.f);
-        }
+        update(error);
     }
     modules.resize(area);
     for (int j = 0; j < area; ++j)
         modules[j] = (levels[j] < 0) != inverted;
     return true;
+}
+
+inline bool integrate(ImageView gray, const Map& map, int n, int scale, bool inverted,
+                      std::vector<std::uint8_t>& modules) {
+    // Indices refer to the compact sensor buffers, independent of the
+    // input row stride. The largest valid index is the pixel count minus one.
+    if (gray.width * gray.height <= 65536)
+        return integrate_samples<std::uint16_t>(gray, map, n, scale, inverted, modules);
+    return integrate_samples<std::uint32_t>(gray, map, n, scale, inverted, modules);
 }
 
 inline Map square_fit(const Map& m) {
@@ -590,7 +740,8 @@ inline bool cell_contrast(ImageView gray, const Map& map, const GridSamples& gri
                           std::vector<std::uint8_t>& modules) {
     const int n = grid.size;
     const Projector projector(map);
-    std::vector<int> means(n * n);
+    // Both the rounded interpolation and the five-point mean are in [0, 255].
+    std::vector<std::uint8_t> means(n * n);
     for (int y = 0; y < n; ++y)
         for (int x = 0; x < n; ++x) {
             const auto u = grid.axis[x], v = grid.axis[y];
@@ -604,8 +755,9 @@ inline bool cell_contrast(ImageView gray, const Map& map, const GridSamples& gri
                 const auto i = std::size_t(a.x), j = std::size_t(a.y);
                 const auto top = gray.data + j * gray.stride + i, bottom = top + gray.stride;
                 const double dx = a.x - i, dy = a.y - j;
-                means[y * n + x] = int((top[0] + (top[1] - top[0]) * dx) * (1 - dy) +
-                                       (bottom[0] + (bottom[1] - bottom[0]) * dx) * dy + .5);
+                const double value = (top[0] + (top[1] - top[0]) * dx) * (1 - dy) +
+                                     (bottom[0] + (bottom[1] - bottom[0]) * dx) * dy;
+                means[y * n + x] = std::uint8_t(value + .5);
                 continue;
             }
             int sum = 0;
@@ -660,7 +812,8 @@ inline bool sample(const Raster& r, const Map& map, const GridSamples& grid, std
             const int i = y * n + x;
             int value;
             if (mode == Sampling::local_phase || mode == Sampling::curved || mode == Sampling::radial) {
-                const auto& shift = field.offsets[i];
+                const Point shift = mode == Sampling::local_phase ? field.phase_at(x, y, n)
+                                                                  : field.bend.offset(u.center, v.center);
                 value = projector.pixel(r, u.center + shift.x, v.center + shift.y);
             } else {
                 value = projector.pixel(r, u.center, v.center);
@@ -714,7 +867,11 @@ struct Outline {
     Point point(double u, double v) const { return {u * c - v * s, u * s + v * c}; }
 };
 inline Outline outline(const Raster& r) {
-    std::vector<Point> edges;
+    struct Extent {
+        int y, left, right;
+    };
+    std::vector<Extent> edges;
+    edges.reserve(r.height);
     for (int y = 0; y < r.height; ++y) {
         const auto* row = r.pixels.data() + std::size_t(y) * r.width;
         int x = 0, last = r.width - 1;
@@ -723,20 +880,21 @@ inline Outline outline(const Raster& r) {
         if (x == r.width) continue;
         while (!row[last])
             --last;
-        edges.push_back({double(x), double(y)});
-        edges.push_back({double(last), double(y)});
+        edges.push_back({y, x, last});
     }
-    if (edges.size() < 32) return {};
+    if (edges.size() < 16) return {};
     double best = 1e20, angle = 0;
     Outline box{};
     auto test = [&](double a) {
         Outline b{1e10, -1e10, 1e10, -1e10, std::cos(a), std::sin(a)};
-        for (auto p : edges) {
-            const double u = p.x * b.c + p.y * b.s, v = p.y * b.c - p.x * b.s;
-            b.u0 = std::min(b.u0, u);
-            b.u1 = std::max(b.u1, u);
-            b.v0 = std::min(b.v0, v);
-            b.v1 = std::max(b.v1, v);
+        for (const auto& row : edges) {
+            for (int x : {row.left, row.right}) {
+                const double u = x * b.c + row.y * b.s, v = row.y * b.c - x * b.s;
+                b.u0 = std::min(b.u0, u);
+                b.u1 = std::max(b.u1, u);
+                b.v0 = std::min(b.v0, v);
+                b.v1 = std::max(b.v1, v);
+            }
         }
         const double cost = b.width() + b.height();
         if (cost + 1e-7 < best) {

@@ -16,6 +16,14 @@ constexpr std::size_t hard_candidates = 128, hard_attempts = 16384;
 struct Raster {
     int width = 0, height = 0;
     std::vector<std::uint8_t> pixels;
+    // Expansion overwrites every pixel from the original gray input.
+    // Release the previous pass before allocating the larger raster.
+    void replace(int w, int h) {
+        std::vector<std::uint8_t>().swap(pixels);
+        pixels.resize(std::size_t(w) * h);
+        width = w;
+        height = h;
+    }
     bool at(int x, int y) const {
         return x >= 0 && y >= 0 && x < width && y < height && pixels[std::size_t(y) * width + x] != 0;
     }

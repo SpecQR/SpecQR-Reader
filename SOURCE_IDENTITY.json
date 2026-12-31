@@ -1,7 +1,7 @@
 {
   "product": "SpecQR Reader",
   "version": "0.1.1",
-  "runtime_identity": "Final review of image-search revision 7548144c3a9218815a55274e2be972cdd891b122, based on the optimized Reader 3b7dc6e91552ddb8834f810d497523ca018f0a9b. Image resource errors and partial-result coordinates are corrected. The public header, CLI, error correction and payload validation are unchanged.",
+  "runtime_identity": "Image and grid processing efficiency revision based on c88124f0f8a452551a4eb7a8ee713ef1b0e67cee. Reuses search and decoding buffers, exact projection terms and bounded image windows. The public header, CLI, payload validation, search limits and full error correction checks are retained.",
   "files": [
     {
       "path": "include/specqr/reader.hpp",
@@ -15,38 +15,38 @@
     },
     {
       "path": "src/grid.cpp",
-      "sha256": "77f5e33e6aed3566392cd692b6fb0a87edce537a627b036704b60c4ac9328829",
-      "bytes": 12772
+      "sha256": "56573ff75c53bd48630ed98205b059b12a21ef1866f9a4504840f329a14f478d",
+      "bytes": 14141
     },
     {
       "path": "src/image.cpp",
-      "sha256": "d073bd8894510c0084deecbd4610fcd716af70d5de948a6a47299b21dd9b30a1",
-      "bytes": 42684
+      "sha256": "a6dfcaeaa55bbbc39561a80ea85e0f106f746386c28cc76d0d3715e5023d2d73",
+      "bytes": 43068
     },
     {
       "path": "src/image_filters.hpp",
-      "sha256": "715a7072b15ba6e18ce1fc0e53cb17fd0e2f30d1c7842d211b67453e1b4f7ff3",
-      "bytes": 18387
+      "sha256": "d820c17590ee1b4dd4d79c8ae0e8ebd9d6e4141a73901695ed80a37609b871f2",
+      "bytes": 24404
     },
     {
       "path": "src/image_finders.hpp",
-      "sha256": "734fd196aa161dd2fbc7a5d56dfbfb3cdcf88f230f8f3b7097e499c834ca41db",
-      "bytes": 14299
+      "sha256": "0eccde6701f6fea415c3a32bd41026295d1a4fe4b68e8a2f1587a57e8a7b1ed8",
+      "bytes": 17227
     },
     {
       "path": "src/image_sampling.hpp",
-      "sha256": "f1adbf0430055463f2a919ea3f114a4bd406fee174026ae2d2d8e2a39e4d2a74",
-      "bytes": 35809
+      "sha256": "264f831390d173347d67c4400c254d2dc097a129b01edf32ae6d4e980668085c",
+      "bytes": 42551
     },
     {
       "path": "src/image_types.hpp",
-      "sha256": "5dec829c7c4fc943631abfbe58c794f4b90ca189eb420362ebdbad531d73f617",
-      "bytes": 2371
+      "sha256": "2374c9c7442bb66e7ee046fcee2e956f546b6aa0acb3a9fe45064b77955eae3f",
+      "bytes": 2682
     },
     {
       "path": "src/internal.hpp",
-      "sha256": "0618c838a360cd5750807b8ec1294f80a024e0614790d9bdd490a15ffccf89c6",
-      "bytes": 401
+      "sha256": "4ddbe54dda67ad17b314b5093963b8409a56d8aeb663bf7a3d1c9acc7566ae3f",
+      "bytes": 700
     },
     {
       "path": "src/payload.cpp",
@@ -60,8 +60,8 @@
     },
     {
       "path": "src/rs.cpp",
-      "sha256": "cb0d7423d59f01ea82b0576dc913c18e282aa640a1e122335965d3dc28cacfab",
-      "bytes": 5113
+      "sha256": "717574d700ace4e930b815812ca65f363e3e704994b7f4e677ab0685fb1ded00",
+      "bytes": 5434
     },
     {
       "path": "tools/reader_cli.cpp",

@@ -27,6 +27,7 @@ class Search {
     const std::size_t symbol_limit, candidate_limit;
     ImageResult& result;
     std::vector<std::uint8_t> modules;
+    detail::GridScratch grid_scratch;
     std::vector<Finder> found;
     // These records contain only geometry; never expose invalid bytes.
     // A rejected payload is different from an uncorrectable sample:
@@ -209,8 +210,10 @@ bool Search::attempt(const Map& map, const GridSamples& grid, Sampling mode) {
     grid_options.try_invert = false;
     // Let read_image report allocation failure, even if it happens inside
     // grid decoding. A configured grid limit only truncates this candidate.
+    const bool trace_rejection = options.diagnostics && budget.attempts <= 16;
     DecodeResult decoded = detail::decode_grid_impl(
-        {modules.data(), std::size_t(n), std::size_t(n), modules.size()}, grid_options);
+        {modules.data(), std::size_t(n), std::size_t(n), modules.size()}, grid_options, grid_scratch,
+        trace_rejection);
     if (decoded.error == Error::resource_limit) budget.clipped = true;
     const auto set_corners = [&](Corners& corners) {
         const Point boundaries[] = {{0, 0}, {double(n), 0}, {double(n), double(n)}, {0, double(n)}};
@@ -230,7 +233,7 @@ bool Search::attempt(const Map& map, const GridSamples& grid, Sampling mode) {
                         {"image.payload_reject", "dimension=" + std::to_string(n) + ", " + decoded.message});
             }
         }
-        if (options.diagnostics && budget.attempts <= 16)
+        if (trace_rejection)
             result.trace.push_back(
                 {"image.grid_reject", "dimension=" + std::to_string(n) + ", g=" + std::to_string(map.g) +
                                           ", h=" + std::to_string(map.h) +
@@ -336,13 +339,15 @@ bool Search::try_pair(const Finder& a, const Finder& b, int missing, bool fast) 
 }
 
 void Search::scan_pairs(bool fast) {
-    std::vector<const Finder*> candidates;
+    // found is bounded by candidate_limit, including pooled anchors.
+    std::array<const Finder*, hard_candidates> candidates;
+    std::size_t count = 0;
     for (const auto& f : found) {
         if (f.support < (fast ? 2u : 1u) || f.hits < (fast ? 1.8 : 1) * f.module || covered(f)) continue;
-        candidates.push_back(&f);
-        if (!fast && candidates.size() == 12) break;
+        candidates[count++] = &f;
+        if (!fast && count == 12) break;
     }
-    for (std::size_t i = 0; i < candidates.size(); ++i) {
+    for (std::size_t i = 0; i < count; ++i) {
         const auto& a = *candidates[i];
         if (covered(a)) continue;
         for (std::size_t j = 0; j < i; ++j) {
@@ -376,7 +381,8 @@ void Search::scan_inserts() {
         }
         if (inside.size() < 3) continue;
         bool clipped = false;
-        const auto nested = hypotheses(inside, clipped);
+        std::vector<Hypothesis> nested;
+        hypotheses(inside, nested, clipped);
         if (clipped) result.work_limit_reached = true;
         for (const auto& h : nested) {
             if (budget.exhausted() || enough()) return;
@@ -560,8 +566,7 @@ bool Search::scan(const char* name, bool polarity, Pass pass) {
     if (!reuse) {
         candidate_clipped = false;
         prior_symbols = result.symbols.size();
-        found =
-            finders(r, candidate_limit, candidate_clipped, [&](const Finder& f) { return skip && covered(f); });
+        finders(r, found, candidate_limit, candidate_clipped, [&](const Finder& f) { return skip && covered(f); });
         saturated = saturated || candidate_clipped;
         peak_candidates = std::max(peak_candidates, found.size());
         pool_finders();
@@ -583,9 +588,9 @@ bool Search::scan(const char* name, bool polarity, Pass pass) {
             std::vector<Finder> remaining;
             for (const auto& f : found)
                 if (!covered(f)) remaining.push_back(f);
-            guesses = hypotheses(remaining, candidate_clipped);
+            hypotheses(remaining, guesses, candidate_clipped);
         } else
-            guesses = hypotheses(found, candidate_clipped);
+            hypotheses(found, guesses, candidate_clipped);
     }
     if (candidate_clipped) result.work_limit_reached = true;
     if (options.diagnostics) describe();
@@ -773,11 +778,13 @@ static void search_image(ImageView gray, const Options& options, Budget& budget,
 ImageResult read_image(ImageView image, const Options& options) {
     using namespace detail::image;
     ImageResult result;
+    // Every call exits read_image. Move the captured result so a late
+    // resource error never copies previously decoded symbols or traces.
     auto fail = [&](Error error, const char* message) {
         result.error = error;
         result.message = message;
         if (error == Error::resource_limit) result.work_limit_reached = true;
-        return result;
+        return std::move(result);
     };
     std::size_t row = 0, pixels = 0, last = 0;
     if (!image.data || !image.width || !image.height || (image.channels != 1 && image.channels != 3) ||

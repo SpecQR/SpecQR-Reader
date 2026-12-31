@@ -1,6 +1,6 @@
 # 読み取り速度の測定
 
-ここでは [高速化版](https://github.com/SpecQR/SpecQR-Reader/commit/3b7dc6e91552ddb8834f810d497523ca018f0a9b) までの改善を扱います。現在の画像探索と高速化済みの版を比較する場合は [読み取り精度と速度の比較](accuracy.md) を参照してください。
+ここでは [高速化版](https://github.com/SpecQR/SpecQR-Reader/commit/3b7dc6e91552ddb8834f810d497523ca018f0a9b) までの改善を扱います。その後の変更は [読み取り精度と速度の比較](accuracy.md)、[精度改善後の処理時間とメモリー使用量](efficiency.md) を参照してください。
 
 [比較元の Reader](https://github.com/SpecQR/SpecQR-Reader/commit/1423a9456541314efd559c574f832e5d3844a45b) と高速化後の C++ 版を、同じ入力と探索上限で測りました。1,920×1,080 画素の RGB 画像は 6.047 ms から 1.145 ms、傾きと濃淡の変化があるバージョン 20 の画像は 2.056 ms から 1.127 ms に短縮しました。どちらも合成入力です。
 
