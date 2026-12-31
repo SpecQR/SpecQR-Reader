@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <iostream>
+#include <queue>
 #include <random>
 #include <vector>
 
@@ -100,6 +101,30 @@ void thresholds() {
                 for (int j = 0; j < 8; ++j)
                     check(out[j] == ((in[j] < cut) != invert), "byte threshold");
             }
+    }
+}
+
+void phase_planes() {
+    for (int n : {21, 45, 177}) {
+        std::vector<double> raw(n * n), expected(n * n), strength(n * n);
+        Bytes state(n * n, 255);
+        std::priority_queue<PhaseEntry> work;
+        for (int pass = 0; pass < 3; ++pass) {
+            // A weak plane should follow a zero prior. The two strong
+            // planes cross a half-cell boundary in opposite directions
+            // and are anchored at zero at every finder center.
+            for (int i = 0; i < n * n; ++i) {
+                const int k = pass == 1 ? i % n : i / n;
+                const double ramp = std::min({k - 3, n - 4 - k, 7}) * .125;
+                strength[i] = pass == 0 ? 0 : 16;
+                expected[i] = pass == 0 ? 0 : pass == 1 ? ramp : -ramp;
+                raw[i] = pass == 0 ? .375 : expected[i] - std::round(expected[i]);
+            }
+            unwrap_phase(n, raw.data(), strength, state, work);
+            check(work.empty(), "phase queue reuse");
+            for (int i = 0; i < n * n; ++i)
+                check(state[i] == 2 && raw[i] == expected[i], "unwrapped displacement");
+        }
     }
 }
 
@@ -254,6 +279,7 @@ int main() {
     filters();
     motion();
     area_indices();
+    phase_planes();
     repeat_scores();
     std::cout << "Image primitive comparisons passed (" << checks << ")\n";
 }

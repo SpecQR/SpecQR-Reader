@@ -35,8 +35,8 @@
     },
     {
       "path": "src/image_sampling.hpp",
-      "sha256": "264f831390d173347d67c4400c254d2dc097a129b01edf32ae6d4e980668085c",
-      "bytes": 42551
+      "sha256": "ecaedf91bfe9cc5111f72ff3159ebe35168c5393f82649b23baa6e75c88e01ae",
+      "bytes": 42815
     },
     {
       "path": "src/image_types.hpp",

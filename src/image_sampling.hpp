@@ -431,6 +431,42 @@ struct Displacement {
     }
     bool shifted = false;
 };
+// Keep the queue and buffers in the caller. One pass follows the
+// neighbors of each cell, resolving whole-cell shifts in place.
+using PhaseEntry = std::pair<double, int>;
+inline void unwrap_phase(int n, double* raw, const std::vector<double>& strength,
+                         std::vector<std::uint8_t>& state, std::priority_queue<PhaseEntry>& work) {
+    // Flood out from known finder centers, visiting the most coherent
+    // neighborhoods first to avoid accumulating a full-cell slip.
+    std::fill(state.begin(), state.end(), 0);
+    for (int seed : {3 * n + 3, 3 * n + n - 4, (n - 4) * n + 3}) {
+        state[seed] = 1;
+        work.push({1e6, seed});
+    }
+    while (!work.empty()) {
+        const int u = work.top().second;
+        const int k = u % n;
+        work.pop();
+        double sum = 0, weight = 0;
+        auto visit = [&](int v) {
+            if (state[v] == 0) {
+                work.push({strength[v], v});
+                state[v] = 1;
+            } else if (state[v] == 2) {
+                sum += raw[v] * (strength[v] + 1);
+                weight += strength[v] + 1;
+            }
+        };
+        if (k != 0) visit(u - 1);
+        if (k + 1 < n) visit(u + 1);
+        if (u >= n) visit(u - n);
+        if (u + n < n * n) visit(u + n);
+        const double prior = weight ? sum / weight : 0;
+        const double local = strength[u] < 4 ? prior : raw[u] + std::round(prior - raw[u]);
+        raw[u] = std::clamp(local, -1.5, 1.5);
+        state[u] = 2;
+    }
+}
 // Estimate a small, smooth displacement of rows and columns from observed
 // edge positions, independently of the payload. A gently waving sheet need
 // not be described by one homography. In rectified coordinates a transition
@@ -455,11 +491,10 @@ inline bool estimate_phase(const Raster& r, const Map& map, const GridSamples& g
     auto votes = [&](int line) { return cells.data() + (line % 3) * n; };
     std::vector<double> strength(n * n);
     std::vector<std::uint8_t> state(n * n);
-    using Entry = std::pair<double, int>;
-    std::vector<Entry> entries;
+    std::vector<PhaseEntry> entries;
     // Seed the queue storage once for both planes. It can grow normally.
     entries.reserve(128);
-    std::priority_queue<Entry> work(std::less<Entry>{}, std::move(entries));
+    std::priority_queue<PhaseEntry> work(std::less<PhaseEntry>{}, std::move(entries));
     for (bool horizontal : {true, false}) {
         auto* raw = field.offsets.data() + (horizontal ? 0 : n * n);
         auto scan = [&](int line) {
@@ -496,36 +531,7 @@ inline bool estimate_phase(const Raster& r, const Map& map, const GridSamples& g
                 strength[line * n + k] = x * x + y * y;
             }
         }
-        // Flood out from known finder centers, visiting the most coherent
-        // neighborhoods first to avoid accumulating a full-cell slip.
-        std::fill(state.begin(), state.end(), 0);
-        for (int seed : {3 * n + 3, 3 * n + n - 4, (n - 4) * n + 3}) {
-            state[seed] = 1;
-            work.push({1e6, seed});
-        }
-        while (!work.empty()) {
-            const int u = work.top().second;
-            const int k = u % n;
-            work.pop();
-            double sum = 0, weight = 0;
-            auto visit = [&](int v) {
-                if (state[v] == 0) {
-                    work.push({strength[v], v});
-                    state[v] = 1;
-                } else if (state[v] == 2) {
-                    sum += raw[v] * (strength[v] + 1);
-                    weight += strength[v] + 1;
-                }
-            };
-            if (k != 0) visit(u - 1);
-            if (k + 1 < n) visit(u + 1);
-            if (u >= n) visit(u - n);
-            if (u + n < n * n) visit(u + n);
-            const double prior = weight ? sum / weight : 0;
-            const double local = strength[u] < 4 ? prior : raw[u] + std::round(prior - raw[u]);
-            raw[u] = std::clamp(local, -1.5, 1.5);
-            state[u] = 2;
-        }
+        unwrap_phase(n, raw, strength, state, work);
         // Neighbors need unscaled values until the flood is complete.
         for (int i = 0; i < n * n; ++i)
             raw[i] /= map.span;
