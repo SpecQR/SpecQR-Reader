@@ -7,6 +7,7 @@ recursively. A runnable browser distribution has a separate artifact manifest.
 """
 import argparse
 import hashlib
+import json
 from pathlib import Path
 import sys
 
@@ -32,6 +33,7 @@ def excluded(path):
 
 def contents():
     rows = []
+    runtime = []
     # Compare case-sensitive relative components on every platform.
     for path in sorted(ROOT.rglob('*'), key=lambda path: path.relative_to(ROOT).parts):
         if excluded(path):
@@ -39,8 +41,17 @@ def contents():
         if path.is_symlink():
             raise ValueError('source symlinks are not supported: ' + str(path))
         if path.is_file():
-            digest = hashlib.sha256(path.read_bytes()).hexdigest()
-            rows.append(digest + '  ' + path.relative_to(ROOT).as_posix())
+            data = path.read_bytes()
+            digest = hashlib.sha256(data).hexdigest()
+            relative = path.relative_to(ROOT).as_posix()
+            rows.append(digest + '  ' + relative)
+            if relative.startswith(('include/', 'src/')) or relative == 'tools/reader_cli.cpp':
+                runtime.append({'path': relative, 'bytes': len(data), 'sha256': digest})
+    # A regenerated distribution manifest alone must not bless a stale
+    # runtime identity. Its description and exact input list need review.
+    identity = json.loads((ROOT / 'SOURCE_IDENTITY.json').read_text(encoding='utf-8'))
+    if not isinstance(identity, dict) or identity.get('files') != runtime:
+        raise ValueError('Review SOURCE_IDENTITY.json against include/, src/ and tools/reader_cli.cpp.')
     return '\n'.join(rows) + '\n'
 
 
@@ -48,10 +59,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--update', action='store_true', help='rewrite the source manifest')
     args = parser.parse_args()
-    expected = contents()
+    try:
+        expected = contents().encode('utf-8')
+    except (OSError, ValueError) as error:
+        print('Source verification failed:', error, file=sys.stderr)
+        return 1
     if args.update:
-        MANIFEST.write_text(expected, encoding='utf-8')
-    elif not MANIFEST.exists() or MANIFEST.read_text(encoding='utf-8') != expected:
+        # Keep LF and exact byte comparison even on Windows.
+        MANIFEST.write_bytes(expected)
+    elif not MANIFEST.exists() or MANIFEST.read_bytes() != expected:
         print('Source manifest mismatch; inspect changes, then run tools/source_manifest.py --update.', file=sys.stderr)
         return 1
     print('Source manifest matches: {} files (excluding manifest itself).'.format(len(expected.splitlines())))

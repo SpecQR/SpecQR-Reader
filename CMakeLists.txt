@@ -54,5 +54,9 @@ configure_package_config_file(cmake/SpecQRReaderConfig.cmake.in ${CMAKE_CURRENT_
 write_basic_package_version_file(${CMAKE_CURRENT_BINARY_DIR}/SpecQRReaderConfigVersion.cmake VERSION ${PROJECT_VERSION} COMPATIBILITY SameMajorVersion)
 install(TARGETS specqr_reader EXPORT SpecQRReaderTargets ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR} LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES LICENSE
+  third_party/notices/qrcode-8.2-LICENSE.txt
+  third_party/notices/segno-1.6.6-LICENSE.txt
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/SpecQRReader)
 install(EXPORT SpecQRReaderTargets NAMESPACE SpecQR:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/SpecQRReader)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/SpecQRReaderConfig.cmake ${CMAKE_CURRENT_BINARY_DIR}/SpecQRReaderConfigVersion.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/SpecQRReader)
