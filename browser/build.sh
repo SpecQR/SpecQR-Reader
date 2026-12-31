@@ -23,10 +23,10 @@ sources=("$root/browser/bridge.cpp" "$root/src/grid.cpp" "$root/src/rs.cpp" "$ro
 common=(-std=c++17 -O2 -fexceptions -Wall -Wextra -I"$root/include")
 case "$mode" in
   native)
-    "${CXX:-c++}" "${common[@]}" "${sources[@]}" "$root/browser/native_driver.cpp" -o "$out/native-bridge"
+    "${CXX:-c++}" "${common[@]}" -ffp-contract=off "${sources[@]}" "$root/browser/native_driver.cpp" -o "$out/native-bridge"
     ;;
   contract)
-    "${CXX:-c++}" "${common[@]}" "${sources[@]}" "$root/browser/contract_tests.cpp" -o "$out/bridge-contract"
+    "${CXX:-c++}" "${common[@]}" -ffp-contract=off "${sources[@]}" "$root/browser/contract_tests.cpp" -o "$out/bridge-contract"
     ;;
   wasm-contract)
     : "${EMXX:?Set EMXX to the absolute path of the task-local em++ compiler}"

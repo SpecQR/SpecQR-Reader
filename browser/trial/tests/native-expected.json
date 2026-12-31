@@ -1099,15 +1099,15 @@
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=85.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=85.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=85.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=85.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finders",
@@ -1115,15 +1115,19 @@
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=85.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=85.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=85.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=85.500000, module=4.000000, hits=12, diagonals=2"
+          },
+          {
+            "stage": "image.reuse",
+            "detail": "threshold unchanged; no additional grid attempts"
           },
           {
             "stage": "image.work",
@@ -1279,15 +1283,15 @@
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=85.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=85.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=85.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=85.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finders",
@@ -1295,15 +1299,19 @@
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=85.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=85.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=85.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=85.500000, module=4.000000, hits=12, diagonals=2"
+          },
+          {
+            "stage": "image.reuse",
+            "detail": "threshold unchanged; no additional grid attempts"
           },
           {
             "stage": "image.work",
@@ -1592,35 +1600,35 @@
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=85.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=85.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=205.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=205.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=309.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=309.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=85.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=85.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=205.500000, y=133.500000, module=4.000000, hits=12"
+            "detail": "x=205.500000, y=133.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=261.500000, y=99.500000, module=7.053571, hits=4"
+            "detail": "x=261.500000, y=99.500000, module=7.053571, hits=4, diagonals=1"
           },
           {
             "stage": "image.finder",
-            "detail": "x=289.500000, y=95.500000, module=6.500000, hits=2"
+            "detail": "x=289.500000, y=95.500000, module=6.500000, hits=2, diagonals=0"
           },
           {
             "stage": "image.finders",
@@ -1628,39 +1636,43 @@
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=85.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=85.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=205.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=205.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=309.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=309.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=85.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=85.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=205.500000, y=133.500000, module=4.000000, hits=12"
+            "detail": "x=205.500000, y=133.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=261.500000, y=99.500000, module=7.053571, hits=4"
+            "detail": "x=261.500000, y=99.500000, module=7.053571, hits=4, diagonals=1"
           },
           {
             "stage": "image.finder",
-            "detail": "x=289.500000, y=95.500000, module=6.500000, hits=2"
+            "detail": "x=289.500000, y=95.500000, module=6.500000, hits=2, diagonals=0"
+          },
+          {
+            "stage": "image.reuse",
+            "detail": "threshold unchanged; no additional grid attempts"
           },
           {
             "stage": "image.work",
-            "detail": "grid attempts=2, sample probes=3795"
+            "detail": "grid attempts=2, sample probes=3987"
           }
         ]
       }
@@ -1929,31 +1941,31 @@
           },
           {
             "stage": "image.finder",
-            "detail": "x=37.500000, y=33.500000, module=4.000000, hits=12"
+            "detail": "x=37.500000, y=33.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=93.500000, y=33.500000, module=4.000000, hits=12"
+            "detail": "x=93.500000, y=33.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=231.500000, y=71.500000, module=4.000000, hits=12"
+            "detail": "x=231.500000, y=71.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=287.500000, y=71.500000, module=4.000000, hits=12"
+            "detail": "x=287.500000, y=71.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=37.500000, y=89.500000, module=4.000000, hits=12"
+            "detail": "x=37.500000, y=89.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=287.500000, y=127.500000, module=4.000000, hits=12"
+            "detail": "x=287.500000, y=127.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=253.500000, y=109.500000, module=5.142857, hits=4"
+            "detail": "x=253.500000, y=109.500000, module=5.142857, hits=4, diagonals=1"
           },
           {
             "stage": "image.finders",
@@ -1961,35 +1973,39 @@
           },
           {
             "stage": "image.finder",
-            "detail": "x=37.500000, y=33.500000, module=4.000000, hits=12"
+            "detail": "x=37.500000, y=33.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=93.500000, y=33.500000, module=4.000000, hits=12"
+            "detail": "x=93.500000, y=33.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=231.500000, y=71.500000, module=4.000000, hits=12"
+            "detail": "x=231.500000, y=71.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=287.500000, y=71.500000, module=4.000000, hits=12"
+            "detail": "x=287.500000, y=71.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=37.500000, y=89.500000, module=4.000000, hits=12"
+            "detail": "x=37.500000, y=89.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=287.500000, y=127.500000, module=4.000000, hits=12"
+            "detail": "x=287.500000, y=127.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=253.500000, y=109.500000, module=5.142857, hits=4"
+            "detail": "x=253.500000, y=109.500000, module=5.142857, hits=4, diagonals=1"
+          },
+          {
+            "stage": "image.reuse",
+            "detail": "threshold unchanged; no additional grid attempts"
           },
           {
             "stage": "image.work",
-            "detail": "grid attempts=2, sample probes=2902"
+            "detail": "grid attempts=2, sample probes=3094"
           }
         ]
       }
@@ -2290,27 +2306,27 @@
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=117.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=117.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=177.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=177.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=265.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=265.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=117.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=117.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=177.500000, y=117.500000, module=4.000000, hits=12"
+            "detail": "x=177.500000, y=117.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finders",
@@ -2318,31 +2334,35 @@
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=117.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=117.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=177.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=177.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=265.500000, y=29.500000, module=4.000000, hits=12"
+            "detail": "x=265.500000, y=29.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=29.500000, y=117.500000, module=4.000000, hits=12"
+            "detail": "x=29.500000, y=117.500000, module=4.000000, hits=12, diagonals=2"
           },
           {
             "stage": "image.finder",
-            "detail": "x=177.500000, y=117.500000, module=4.000000, hits=12"
+            "detail": "x=177.500000, y=117.500000, module=4.000000, hits=12, diagonals=2"
+          },
+          {
+            "stage": "image.reuse",
+            "detail": "threshold unchanged; no additional grid attempts"
           },
           {
             "stage": "image.work",
-            "detail": "grid attempts=2, sample probes=4112"
+            "detail": "grid attempts=2, sample probes=4304"
           }
         ]
       }
@@ -2374,8 +2394,16 @@
             "detail": "global: candidates=0, triples=0"
           },
           {
+            "stage": "image.reuse",
+            "detail": "threshold unchanged; no additional grid attempts"
+          },
+          {
             "stage": "image.finders",
             "detail": "local: candidates=0, triples=0"
+          },
+          {
+            "stage": "image.reuse",
+            "detail": "threshold unchanged; no additional grid attempts"
           },
           {
             "stage": "image.work",

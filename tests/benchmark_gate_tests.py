@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Check what the optional image-search comparison may and may not ignore."""
+from copy import deepcopy
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+import benchmark_reader as bench
+
+
+def sample():
+    return dict(ok=True, error='none', message='', work_limit_reached=False,
+                symbols=[dict(bytes_hex='00ff00', corrected_codewords=1, mask=0,
+                              corners=[[1, 2], [8, 2], [8, 9], [1, 9]],
+                              trace=[dict(stage='format', detail='BCH distance=0'),
+                                     dict(stage='image.sample', detail='original')])],
+                trace=[dict(stage='image.work', detail='grid attempts=2, sample probes=3')])
+
+
+def compare(before, after, *, allow=True, grid=False, expected=('00ff00',), change_timed=False):
+    # A real file provides the input digest. Only the two CLI responses are simulated.
+    fixture = bench.GRIDS / 'segno-v01-H-m0.grid' if grid else Path(__file__)
+    case = ('gate', fixture, expected, [], 'none' if expected else 'not_found')
+
+    def run(index, path, flags, repeat):
+        result = deepcopy((before, after)[index])
+        if '--trace' not in flags:
+            result['trace'] = []
+            for symbol in result['symbols']:
+                symbol['trace'] = []
+            if index and change_timed:
+                result['work_limit_reached'] = not result['work_limit_reached']
+        return result, 1.0
+
+    with patch.object(bench, 'run', run):
+        return bench.compare((0, 1), case, 2, allow_search_changes=allow)
+
+
+class BenchmarkGate(unittest.TestCase):
+    def test_record_image_search_changes_only_when_requested(self):
+        a, b = sample(), sample()
+        b['work_limit_reached'] = True
+        b['message'] = 'symbol limit reached'
+        b['trace'][0]['detail'] = 'grid attempts=1, sample probes=1'
+        b['symbols'][0]['trace'][1]['detail'] = 'changed'
+        result = compare(a, b)
+        for name, record in [('baseline', a), ('candidate', b)]:
+            self.assertEqual(result[name + '_limit'], record['work_limit_reached'])
+            self.assertEqual(result[name + '_message'], record['message'])
+            self.assertEqual(result[name + '_trace'], record['trace'])
+            self.assertEqual(result[name + '_symbol_traces'], [record['symbols'][0]['trace']])
+        with self.assertRaisesRegex(RuntimeError, 'differ'):
+            compare(a, b, allow=False)
+        with self.assertRaisesRegex(RuntimeError, 'differ'):
+            compare(a, b, grid=True)
+
+    def test_protect_decoded_fields(self):
+        for key, replacement in [('bytes_hex', '00ff'), ('mask', 1), ('corrected_codewords', 0),
+                                 ('corners', [[0, 2], [8, 2], [8, 9], [1, 9]]),
+                                 ('trace', [dict(stage='format', detail='BCH distance=1')])]:
+            with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, 'differ'):
+                b = sample()
+                b['symbols'][0][key] = replacement
+                compare(sample(), b)
+
+    def test_swapping_two_valid_codes_is_not_a_speedup(self):
+        a = sample()
+        a['symbols'].append(dict(a['symbols'][0], bytes_hex='0102'))
+        b = dict(a, symbols=list(reversed(a['symbols'])))
+        with self.assertRaisesRegex(RuntimeError, 'differ'):
+            compare(a, b, expected=('00ff00', '0102'))
+
+    def test_reject_matching_but_incorrect_results(self):
+        for wrong in [('00ff',), ('00ff00', '00ff00')]:
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(RuntimeError, 'unexpected result'):
+                compare(sample(), sample(), expected=wrong)
+
+    def test_failure_diagnostics_stay_strict(self):
+        a = dict(sample(), ok=False, symbols=[], error='not_found', message='not found')
+        for key, value in [('error', 'resource_limit'), ('message', ''), ('work_limit_reached', True)]:
+            with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, 'differ'):
+                compare(a, dict(a, **{key: value}), expected=())
+
+    def test_require_image_work(self):
+        with self.assertRaisesRegex(RuntimeError, 'missing image diagnostics'):
+            compare(sample(), dict(sample(), trace=[]))
+
+    def test_timed_run_must_match_its_own_reference(self):
+        with self.assertRaisesRegex(RuntimeError, 'output changed during timed run'):
+            compare(sample(), sample(), change_timed=True)
+
+
+if __name__ == '__main__':
+    unittest.main()

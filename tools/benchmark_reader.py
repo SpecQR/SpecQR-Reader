@@ -94,33 +94,65 @@ def run(executable, path, flags, repeat):
     return result, elapsed
 
 
-def compare(executables, case, rounds):
+def stable_fields(result):
+    # Only image-search diagnostics and the successful partial-search
+    # status may differ. Preserve error codes, order, corners, metadata,
+    # correction counts, raw bytes and all grid-decoder diagnostics.
+    def filtered(item):
+        return dict(item, trace=[entry for entry in item["trace"]
+                                if not entry["stage"].startswith("image.")])
+
+    fields = filtered(result)
+    fields["symbols"] = [filtered(symbol) for symbol in result["symbols"]]
+    if result["ok"]:
+        del fields["message"], fields["work_limit_reached"]
+    return fields
+
+
+def compare(executables, case, rounds, allow_search_changes=False):
     name, path, expected, flags, error = case
     # Before timing, check all reported fields, including diagnostics, corner
     # order and work limits. An empty result cannot count as a faster read.
     reference, warm = run(executables[0], path, (*flags, "--trace"), 1)
     candidate, _ = run(executables[1], path, (*flags, "--trace"), 1)
-    if candidate != reference:
+    flexible = allow_search_changes and path.suffix != ".grid"
+    changed = candidate != reference
+    if changed and (not flexible or stable_fields(reference) != stable_fields(candidate)):
         raise RuntimeError(f"{name}: output or diagnostics differ")
-    if (reference["ok"] != bool(expected)
-            or reference["error"] != error
-            or sorted(s["bytes_hex"] for s in reference["symbols"]) != sorted(expected)):
-        raise RuntimeError(f"{name}: unexpected result ({reference['error']})")
-    reference["trace"] = []
-    for symbol in reference["symbols"]:
-        symbol["trace"] = []
+    differences = {}
+    if allow_search_changes:
+        differences = {
+            "changed_fields": sorted(k for k in reference if reference[k] != candidate[k]),
+            "baseline_limit": reference["work_limit_reached"],
+            "candidate_limit": candidate["work_limit_reached"],
+            "baseline_message": reference["message"], "candidate_message": candidate["message"],
+            "baseline_trace": reference["trace"], "candidate_trace": candidate["trace"],
+            "baseline_symbol_traces": [s["trace"] for s in reference["symbols"]],
+            "candidate_symbol_traces": [s["trace"] for s in candidate["symbols"]],
+        }
+    checked = (reference, candidate)
+    for item in checked:
+        if (item["ok"] != bool(expected) or item["error"] != error
+                or sorted(s["bytes_hex"] for s in item["symbols"]) != sorted(expected)):
+            raise RuntimeError(f"{name}: unexpected result ({item['error']})")
+        if flexible and (not item["trace"] or item["trace"][-1]["stage"] != "image.work"):
+            raise RuntimeError(f"{name}: missing image diagnostics")
+        item["trace"] = []
+        for symbol in item["symbols"]:
+            symbol["trace"] = []
 
     repeat = min(10000, max(1, math.ceil(30 / warm)))
     samples = [[], []]
     for index in range(rounds):
         for side in ((0, 1) if index % 2 == 0 else (1, 0)):
             result, elapsed = run(executables[side], path, flags, repeat)
-            if result != reference:
+            if result != checked[side]:
                 raise RuntimeError(f"{name}: output changed during timed run")
             samples[side].append(elapsed)
     before, after = map(statistics.median, samples)
     return {"case": name, "input_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "symbols": len(expected), "error": error, "work_limit_reached": reference["work_limit_reached"],
+            "symbols": len(expected), "error": error, "work_limit_reached": candidate["work_limit_reached"],
+            **differences,
             "repeat": repeat, "baseline_ms": before, "candidate_ms": after,
             "speedup": before / after, "baseline_samples_ms": samples[0],
             "candidate_samples_ms": samples[1]}
@@ -133,6 +165,8 @@ def main():
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--include-limits", action="store_true",
                         help="also time a slow, incomplete symbol that exhausts the search budget")
+    parser.add_argument("--allow-search-changes", action="store_true",
+                        help="allow and record image traces and successful partial-status differences")
     parser.add_argument("--json", type=Path)
     args = parser.parse_args()
     if args.rounds < 1:
@@ -142,13 +176,13 @@ def main():
     print("case               baseline ms  candidate ms  speedup  symbols  limit  error")
     with tempfile.TemporaryDirectory() as folder:
         for case in cases(Path(folder), args.include_limits):
-            row = compare(binaries, case, args.rounds)
+            row = compare(binaries, case, args.rounds, args.allow_search_changes)
             rows.append(row)
             print(f"{row['case']:18} {row['baseline_ms']:11.6f} {row['candidate_ms']:13.6f}"
                   f" {row['speedup']:7.2f}x {row['symbols']:7}  {str(row['work_limit_reached']):5}"
                   f"  {row['error']}", flush=True)
     if args.json:
-        args.json.write_text(json.dumps({"rounds": args.rounds, "cases": rows}, indent=2) + "\n")
+        args.json.write_text(json.dumps({"rounds": args.rounds, "allow_search_changes": args.allow_search_changes, "cases": rows}, indent=2) + "\n")
 
 
 if __name__ == "__main__":

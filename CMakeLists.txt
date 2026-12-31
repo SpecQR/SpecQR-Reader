@@ -5,6 +5,10 @@ option(SPECQR_BUILD_EXAMPLES "Build public API example" ON)
 option(SPECQR_BUILD_TESTS "Build standalone offline tests" OFF)
 add_library(specqr_reader src/grid.cpp src/rs.cpp src/payload.cpp src/image.cpp src/common.cpp)
 target_compile_features(specqr_reader PUBLIC cxx_std_17)
+# Fused multiply-add at pixel boundaries can change sampling diagnostics.
+if(CMAKE_CXX_COMPILER_ID MATCHES "^(AppleClang|Clang|GNU)$")
+  set_property(SOURCE src/image.cpp APPEND PROPERTY COMPILE_OPTIONS -ffp-contract=off)
+endif()
 target_include_directories(specqr_reader PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<INSTALL_INTERFACE:include>)
 if(SPECQR_BUILD_TOOLS)
   add_executable(specqr-reader tools/reader_cli.cpp)
@@ -27,6 +31,12 @@ if(SPECQR_BUILD_TESTS)
     endif()
     add_test(NAME ${name} COMMAND ${name})
   endforeach()
+  add_executable(image_accuracy_tests tests/image_accuracy_tests.cpp)
+  target_link_libraries(image_accuracy_tests PRIVATE specqr_reader)
+  add_test(NAME image_accuracy_tests COMMAND image_accuracy_tests
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/grids/segno-v01-H-m0.grid
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/grids/specqr-v20-M-m3.grid
+    ${CMAKE_CURRENT_SOURCE_DIR}/fixtures/grids/specqr-v40-Q-m2.grid)
   add_executable(grid_padding_tests tests/grid_padding_tests.cpp)
   target_link_libraries(grid_padding_tests PRIVATE specqr_reader)
   if(MSVC)

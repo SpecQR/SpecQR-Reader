@@ -46,6 +46,7 @@ def main():
         run('build',[args.cmake,'--build',work/'build','--config','Release','--parallel','2'])
         # -C works for both single- and multi-configuration generators.
         run('ctest',[args.ctest,'-C','Release','--output-on-failure','--timeout','120'],cwd=work/'build')
+        run('benchmark-controls',[sys.executable,'-B',ROOT/'tests/benchmark_gate_tests.py'])
         run('evaluator-controls',[sys.executable,'-B',ROOT/'tests/evaluator_gate_tests.py','--output',work/'evaluator-gate.json'])
         run('install',[args.cmake,'--install',work/'build','--config','Release','--prefix',work/'installed'])
         (work/'installed').rename(work/'relocated')

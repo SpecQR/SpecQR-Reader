@@ -48,6 +48,15 @@
 
 `generate` に `Uint8Array` と `{output: 'matrix', version: 20, errorCorrectionLevel: 'M', maskPattern: 3, boostErrorCorrection: false}` を渡し、上記の形式で 97×97 モジュールを LF 区切りで保存しました。SHA-256 は `e72192bf933939032ab147ce3174ef3f5bd683704f5f52aa1b7ed8699629cb0e` です。通常のテストと速度測定では、生成器を使わず同梱ファイルを読みます。
 
+`fixtures/grids/specqr-v40-Q-m2.grid` は、同じ SpecQR の固定コミットで生成した高密度の回帰テスト用入力です。前回の速度検証で読み取れなかった組み合わせを含めました。添字 `i` が 0 から 775 までの `(41 * i + 99) % 256` を `Uint8Array` に格納し、`{output: 'matrix', version: 40, errorCorrectionLevel: 'Q', maskPattern: 2, boostErrorCorrection: false}` で生成します。先頭行に `177`、続く 177 行にそれぞれ 177 個の `0` または `1` を置き、各行の末尾に LF を付けています。
+
+| 対象 | SHA-256 |
+| --- | --- |
+| 元の 776 バイト | `11168435b150ce5af930086d7c07e8cf7a98ce4350079e25f7d67a0cb97c4222` |
+| バージョン 40 のテキストグリッド | `dcb37821f24f62902c6bec43d24bfeea967b6b07df5c3a5bc2603ee57b917886` |
+
+`tests/image_accuracy_tests.cpp` は同梱の 3 グリッドからメモリー上で画像を構成します。独立した生成器による外部評価の入力には、これらの固定画像を使い回していません。
+
 <a id="fnc1-vectors"></a>
 ## FNC1 ベクトル
 

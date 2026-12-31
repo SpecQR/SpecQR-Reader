@@ -1,5 +1,7 @@
 # 読み取り速度の測定
 
+このページは [高速化版](https://github.com/SpecQR/SpecQR-Reader/commit/3b7dc6e91552ddb8834f810d497523ca018f0a9b) で測った数値を保存しています。現在の画像探索と高速化済みの版を比較する場合は [読み取り精度と速度の比較](accuracy.md) を参照してください。
+
 [比較元の Reader](https://github.com/SpecQR/SpecQR-Reader/commit/1423a9456541314efd559c574f832e5d3844a45b) と高速化後の C++ 版を、同じ入力と探索上限で測りました。1,920×1,080 画素の RGB 画像は 6.047 ms から 1.145 ms、傾きと濃淡の変化があるバージョン 20 の画像は 2.056 ms から 1.127 ms に短縮しました。どちらも合成入力です。
 
 ## 手元で比較する
@@ -9,10 +11,12 @@
 ```sh
 baseline=$(mktemp -d)
 git archive 1423a9456541314efd559c574f832e5d3844a45b | tar -x -C "$baseline"
+optimized=$(mktemp -d)
+git archive 3b7dc6e91552ddb8834f810d497523ca018f0a9b | tar -x -C "$optimized"
 make -C "$baseline" -j2 all
-make -j2 all
-python3 tools/benchmark_reader.py "$baseline/build/specqr-reader" build/specqr-reader \
-  --rounds 11 --include-limits --json build/benchmark.json
+make -C "$optimized" -j2 all
+python3 "$optimized/tools/benchmark_reader.py" "$baseline/build/specqr-reader" "$optimized/build/specqr-reader" \
+  --rounds 11 --include-limits --json "$optimized/benchmark.json"
 ```
 
 比較用の画像は[同梱の固定グリッド](provenance.md)から一時ディレクトリに生成します。外部のエンコーダーもネットワークも不要です。`--include-limits` を省くと、探索上限に達する欠損画像を除いた 12 件を測ります。実行ごとの時間と入力の SHA-256 は JSON に残ります。
