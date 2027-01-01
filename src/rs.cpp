@@ -1,4 +1,5 @@
 #include "internal.hpp"
+#include <algorithm>
 #include <array>
 
 namespace specqr { namespace detail {
@@ -27,10 +28,10 @@ struct Field {
     }
 };
 const Field& field() { static const Field f; return f; }
-unsigned evaluate(const std::vector<std::uint8_t>& block, unsigned x) {
+unsigned evaluate(const std::uint8_t* block, std::size_t size, unsigned x) {
     const auto& f=field();
     unsigned result=0;
-    for (unsigned b : block) result=f.mul(result,x)^b;
+    for (std::size_t i=0; i<size; ++i) result=f.mul(result,x)^block[i];
     return result;
 }
 }
@@ -118,13 +119,16 @@ bool correct_rs(std::vector<std::uint8_t>& block, unsigned parity, unsigned& cor
             for (unsigned k=col; k<=degree; ++k) matrix[row][k]^=f.mul(scale,matrix[col][k]);
         }
     }
-    auto candidate=block;
+    // Correct a private copy of the bounded block. Keep the caller's
+    // bytes and capacity intact until every syndrome has been rechecked.
+    std::array<std::uint8_t,255> candidate;
+    std::copy(block.begin(),block.end(),candidate.begin());
     for (unsigned i=0; i<degree; ++i) {
         if (matrix[i][degree]==0) return false;
         candidate[positions[i]]^=static_cast<std::uint8_t>(matrix[i][degree]);
     }
-    for (unsigned j=0; j<parity; ++j) if (evaluate(candidate,f.exp[j])!=0) return false;
-    block.swap(candidate);
+    for (unsigned j=0; j<parity; ++j) if (evaluate(candidate.data(),block.size(),f.exp[j])!=0) return false;
+    std::copy_n(candidate.begin(),block.size(),block.begin());
     corrected=degree;
     return true;
 }

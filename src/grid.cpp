@@ -8,10 +8,10 @@
 
 namespace specqr {
 namespace {
-DecodeResult failure(Error error, const char* message) {
+DecodeResult failure(Error error, const char* message=nullptr) {
     DecodeResult out;
     out.error = error;
-    out.message = message;
+    if (message) out.message = message;
     return out;
 }
 
@@ -88,7 +88,7 @@ int nearest_bch(unsigned first, unsigned second, bool format, unsigned& distance
     return distance<=3 && !tied ? selected : -1;
 }
 
-bool data_mask(int pattern, int x, int y) {
+constexpr bool data_mask(int pattern, int x, int y) {
     switch (pattern) {
     case 0: return (x+y)%2==0;
     case 1: return y%2==0;
@@ -102,8 +102,21 @@ bool data_mask(int pattern, int x, int y) {
     }
 }
 
-std::vector<std::uint8_t> function_modules(int version, int size) {
-    std::vector<std::uint8_t> reserved(static_cast<std::size_t>(size*size),0);
+// The eight mask formulas repeat over six columns and twelve rows:
+// divisibility by 2 and 3, plus periods 6 and 4 from mask 4.
+constexpr auto mask_tiles=[] {
+    std::array<std::array<std::array<std::uint8_t,6>,12>,8> tiles{};
+    for (int m=0; m<8; ++m)
+        for (int y=0; y<12; ++y)
+            for (int x=0; x<6; ++x)
+                tiles[m][y][x]=data_mask(m,x,y);
+    return tiles;
+}();
+
+void function_modules(int version, int size, std::vector<std::uint8_t>& reserved) {
+    const std::size_t area=static_cast<std::size_t>(size*size);
+    if (reserved.size()==area) return;
+    reserved.assign(area,0);
     auto mark = [&](int x, int y) { reserved[static_cast<std::size_t>(y*size+x)]=1; };
     auto rectangle = [&](int x0, int y0, int width, int height) {
         for (int y=y0; y<y0+height; ++y)
@@ -125,10 +138,10 @@ std::vector<std::uint8_t> function_modules(int version, int size) {
         rectangle(size-11,0,3,6);
         rectangle(0,size-11,6,3);
     }
-    return reserved;
 }
 
-DecodeResult canonical_decode(const CanonicalGrid& grid, bool diagnostics, bool strict_padding) {
+DecodeResult canonical_decode(const CanonicalGrid& grid, bool diagnostics, bool strict_padding,
+                              detail::GridScratch& scratch) {
     const int size=static_cast<int>(grid.input.size), version=(size-17)/4;
     unsigned first=0, second=0;
     for (int i=0; i<15; ++i) {
@@ -145,7 +158,7 @@ DecodeResult canonical_decode(const CanonicalGrid& grid, bool diagnostics, bool 
     }
     unsigned format_distance=0;
     const int format=nearest_bch(first,second,true,format_distance);
-    if (format<0) return failure(Error::format,"Format BCH words are uncorrectable or ambiguous");
+    if (format<0) return failure(Error::format);
     unsigned version_distance=0;
     if (version>=7) {
         first=second=0;
@@ -155,8 +168,7 @@ DecodeResult canonical_decode(const CanonicalGrid& grid, bool diagnostics, bool 
             second |= grid.at(y,x)<<i;
         }
         const int decoded=nearest_bch(first,second,false,version_distance);
-        if (decoded!=version)
-            return failure(Error::version,"Version BCH words do not identify the supplied dimension");
+        if (decoded!=version) return failure(Error::version);
     }
     const int mask=format&7;
     // Format bits encode M=00, L=01, H=10, Q=11. Tables use L,M,Q,H.
@@ -165,9 +177,12 @@ DecodeResult canonical_decode(const CanonicalGrid& grid, bool diagnostics, bool 
     const int level=level_index[format>>3];
     const auto params=detail::block_parameters[version-1][level];
     const std::size_t count=detail::total_codewords[version-1];
-    const auto reserved=function_modules(version,size);
-    std::vector<std::uint8_t> words(count,0);
-    std::size_t bit=0, remainder_nonzero=0;
+    function_modules(version,size,scratch.reserved);
+    const auto& reserved=scratch.reserved;
+    auto& words=scratch.words;
+    words.clear();
+    words.reserve(count);
+    unsigned pending=0, bits=0;
     bool upward=true;
     for (int right=size-1; right>0; right-=2) {
         if (right==6) --right;
@@ -176,15 +191,20 @@ DecodeResult canonical_decode(const CanonicalGrid& grid, bool diagnostics, bool 
             for (int side=0; side<2; ++side) {
                 const int x=right-side;
                 if (reserved[static_cast<std::size_t>(y*size+x)]) continue;
-                const unsigned value=grid.at(x,y)^unsigned(data_mask(mask,x,y));
-                if (bit<count*8) words[bit/8] |= static_cast<std::uint8_t>(value<<(7-bit%8));
-                else remainder_nonzero += value;
-                ++bit;
+                const unsigned value=grid.at(x,y)^mask_tiles[mask][y%12][x%6];
+                pending=(pending<<1)|value;
+                if (++bits==8) {
+                    words.push_back(static_cast<std::uint8_t>(pending));
+                    pending=bits=0;
+                }
             }
         }
         upward=!upward;
     }
-    if (bit<count*8 || bit>count*8+7)
+    // Every full byte was emitted. The zero to seven bits left in
+    // pending are exactly the unmasked remainder bits used by diagnostics.
+    const unsigned remainder_nonzero=weight(pending);
+    if (words.size()!=count)
         return failure(Error::invalid_input,"Internal module reservation/codeword count mismatch");
 
     // Blocks differ in data length by at most one; the shorter blocks come first.
@@ -192,26 +212,28 @@ DecodeResult canonical_decode(const CanonicalGrid& grid, bool diagnostics, bool 
     const std::size_t long_blocks=count%params.count;
     const std::size_t short_blocks=params.count-long_blocks;
     const std::size_t short_data=short_length-params.parity;
-    std::vector<std::vector<std::uint8_t>> blocks;
-    blocks.reserve(params.count);
-    for (std::size_t block=0; block<params.count; ++block)
-        blocks.emplace_back(short_length+(block>=short_blocks ? 1:0),0);
-    std::size_t source=0;
-    for (std::size_t column=0; column<=short_data; ++column)
-        for (std::size_t block=0; block<params.count; ++block)
-            if (column < blocks[block].size()-params.parity)
-                blocks[block][column]=words[source++];
-    for (std::size_t column=0; column<params.parity; ++column)
-        for (std::size_t block=0; block<params.count; ++block)
-            blocks[block][blocks[block].size()-params.parity+column]=words[source++];
-    if (source!=words.size()) return failure(Error::invalid_input,"Internal interleave length mismatch");
-    std::vector<std::uint8_t> data;
-    data.reserve(count-static_cast<std::size_t>(params.count)*params.parity);
+    // Each complete column contains one byte per block. Only long
+    // blocks participate in the last data column. Parity starts at a
+    // common offset, even though its offset within a block varies.
+    const std::size_t extra=short_data*params.count;
+    const std::size_t parity_start=extra+long_blocks;
+    if (parity_start+static_cast<std::size_t>(params.count)*params.parity!=words.size())
+        return failure(Error::invalid_input,"Internal interleave length mismatch");
+    auto& block=scratch.block;
+    auto& data=scratch.data;
+    data.clear();
+    data.reserve(parity_start);
+    block.reserve(short_length+1);
     unsigned corrected=0;
-    for (auto& block: blocks) {
+    for (std::size_t i=0; i<params.count; ++i) {
+        block.clear();
+        for (std::size_t column=0; column<short_data; ++column)
+            block.push_back(words[column*params.count+i]);
+        if (i>=short_blocks) block.push_back(words[extra+(i-short_blocks)]);
+        for (std::size_t column=0; column<params.parity; ++column)
+            block.push_back(words[parity_start+column*params.count+i]);
         unsigned block_corrected=0;
-        if (!detail::correct_rs(block,params.parity,block_corrected))
-            return failure(Error::ecc,"Reed-Solomon correction failed");
+        if (!detail::correct_rs(block,params.parity,block_corrected)) return failure(Error::ecc);
         corrected+=block_corrected;
         data.insert(data.end(),block.begin(),block.end()-params.parity);
     }
@@ -252,7 +274,8 @@ int progress(Error error) {
 }
 } // namespace
 
-DecodeResult detail::decode_grid_impl(GridView grid, const Options& options) {
+DecodeResult detail::decode_grid_impl(GridView grid, const Options& options, GridScratch& scratch,
+                                      bool explain_rejection) {
     // Validate lengths before any pointer arithmetic. Work is intrinsically
     // bounded by Model 2's 177x177 modules and at most 16 orientation/polarity tries.
     if (!grid.data || grid.size<21 || grid.size>177 || (grid.size-17)%4!=0)
@@ -269,7 +292,7 @@ DecodeResult detail::decode_grid_impl(GridView grid, const Options& options) {
         if (bits>1)
             return failure(Error::invalid_input,"Grid modules must be exactly zero or one");
     }
-    DecodeResult best=failure(Error::format,"No orientation produced decodable format information");
+    DecodeResult best=failure(Error::format);
     std::size_t attempts=0;
     for (unsigned invert=0; invert<=(options.try_invert?1U:0U); ++invert)
         for (unsigned mirror=0; mirror<=(options.try_mirror?1U:0U); ++mirror)
@@ -277,16 +300,24 @@ DecodeResult detail::decode_grid_impl(GridView grid, const Options& options) {
                 if (attempts>=options.limits.max_grid_attempts)
                     return failure(Error::resource_limit,"Grid orientation attempt limit reached");
                 ++attempts;
-                auto candidate=canonical_decode({grid,rotation,mirror!=0,invert!=0},options.diagnostics,options.strict_padding);
+                auto candidate=canonical_decode({grid,rotation,mirror!=0,invert!=0},options.diagnostics,
+                                                options.strict_padding,scratch);
                 if (candidate) return candidate;
                 if (progress(candidate.error)>progress(best.error)) best=std::move(candidate);
             }
+    // Materialize fixed diagnostics only for rejections the caller will
+    // report. Payload errors always retain their specific parser messages.
+    if (!explain_rejection) return best;
+    if (best.error==Error::format) best.message="No orientation produced decodable format information";
+    if (best.error==Error::version) best.message="Version BCH words do not identify the supplied dimension";
+    if (best.error==Error::ecc) best.message="Reed-Solomon correction failed";
     return best;
 }
 
 DecodeResult decode_grid(GridView grid, const Options& options) {
     try {
-        return detail::decode_grid_impl(grid, options);
+        detail::GridScratch scratch;
+        return detail::decode_grid_impl(grid, options, scratch, true);
     } catch (const std::bad_alloc&) {
         return failure(Error::resource_limit,"Allocation failed within bounded grid decoding");
     }

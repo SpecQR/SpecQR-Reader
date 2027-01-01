@@ -120,3 +120,7 @@ jobs:
           export EM_LLVM_ROOT="$EM_BINARYEN_ROOT/bin"
           export EMXX="$EM_BINARYEN_ROOT/emscripten/em++"
           bash browser/verify.sh
+          # 同じ版で測定手順と診断の一致を検査し、速度には合否の閾値を設けません。
+          module=browser/trial/assets/specqr.mjs
+          python3 -B tools/benchmark_reader.py build/specqr-reader build/specqr-reader \
+            --squares --include-limits --rounds 1 --wasm "$module" "$module"

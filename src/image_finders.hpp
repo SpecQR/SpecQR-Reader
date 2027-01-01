@@ -152,55 +152,117 @@ inline void add_finder(const Raster& r, std::vector<Finder>& found, Finder f, st
         if (!weakest->support) *weakest = f;
     }
 }
+// Read 0/1 pixels in address order, one bit per column. Multiplication
+// places eight distinct bits in the high byte, with no carries. Loading
+// the weights like the pixels works on both little- and big-endian hosts.
+inline std::uint32_t pack_eight(const std::uint8_t* p) {
+    constexpr std::uint8_t weights[] = {128, 64, 32, 16, 8, 4, 2, 1};
+    std::uint64_t pixels, factor;
+    std::memcpy(&pixels, p, sizeof pixels);
+    std::memcpy(&factor, weights, sizeof factor);
+    if (factor == 0x0102040810204080ULL || factor == 0x8040201008040201ULL)
+        return std::uint32_t((pixels * factor) >> 56);
+    // Mixed byte order: keep the same mapping explicitly.
+    std::uint32_t bits = 0;
+    for (int i = 0; i < 8; ++i)
+        bits |= std::uint32_t(p[i]) << i;
+    return bits;
+}
+
+// Return every transition in increasing order, including the end of
+// the final run. A word starts with the previous word's last color.
+class RowRuns {
+    const std::uint8_t* row;
+    int width, next = 0;
+    std::uint32_t previous, changes = 0;
+
+    static int first(std::uint32_t bits) {
+        // Called only for nonzero words. C++17 has no std::countr_zero.
+#if defined(__clang__) || defined(__GNUC__)
+        return __builtin_ctz(bits);
+#else
+        int n = 0;
+        while (!(bits & 1)) {
+            bits >>= 1;
+            ++n;
+        }
+        return n;
+#endif
+    }
+
+  public:
+    RowRuns(const std::uint8_t* row, int width) : row(row), width(width), previous(row[0]) {}
+    int next_end() {
+        while (!changes && next + 32 <= width) {
+            const auto* p = row + next;
+            const std::uint32_t bits = pack_eight(p) | (pack_eight(p + 8) << 8) |
+                                       (pack_eight(p + 16) << 16) | (pack_eight(p + 24) << 24);
+            changes = bits ^ ((bits << 1) | previous);
+            previous = bits >> 31;
+            next += 32;
+        }
+        if (changes) {
+            const int x = next - 32 + first(changes);
+            changes &= changes - 1;
+            return x;
+        }
+        // Read only the bytes supplied in the last, possibly short row.
+        while (next < width && row[next] == previous)
+            ++next;
+        if (next == width) return width;
+        previous = row[next];
+        const int x = next;
+        ++next;
+        return x;
+    }
+};
+
 template <class Covered>
-inline std::vector<Finder> finders(const Raster& r, std::size_t cap, bool& clipped, Covered already_read) {
-    std::vector<Finder> found;
+inline void finders(const Raster& r, std::vector<Finder>& found, std::size_t cap, bool& clipped,
+                    Covered already_read) {
+    found.clear();
     found.reserve(cap);
     // The thresholded raster contains only 0 and 1. Search each row for
     // transitions, including a final black run at the right edge.
     for (int y = 0; y < r.height; ++y) {
         const auto* row = r.pixels.data() + std::size_t(y) * r.width;
-        std::array<int, 5> runs{};
-        int count = 0;
-        for (int start = 0; start < r.width;) {
-            // Handle short runs inline, especially on noisy backgrounds.
-            constexpr int short_run = 5;
-            int x = start + 1;
-            while (x < r.width && x < start + short_run && row[x] == row[start])
-                ++x;
-            if (x == start + short_run && x < r.width) {
-                const auto* end =
-                    static_cast<const std::uint8_t*>(std::memchr(row + x, 1 - row[start], r.width - x));
-                x = end ? int(end - row) : r.width;
-            }
-            runs[4] = x - start;
-            auto observe = [&](const std::array<int, 5>& lengths, int center_end) {
-                double m = 0;
-                if (ratio(lengths, m)) {
-                    const double cx = center_end - lengths[2] / 2.0 - 0.5;
-                    double cy = 0, mv = 0, refined = 0, mh = 0;
-                    if (cross(r, int(std::round(cx)), y, Direction::vertical, m, cy, mv) &&
-                        cross(r, int(std::round(cx)), int(std::round(cy)), Direction::horizontal, m, refined,
-                              mh)) {
-                        const Finder f{refined, cy, (mh + mv) / 2, 1, 0, y};
-                        if (!already_read(f)) add_finder(r, found, f, cap, clipped);
-                    }
+        auto observe = [&](const std::array<int, 5>& lengths, int center_end) {
+            double m = 0;
+            if (ratio(lengths, m)) {
+                const double cx = center_end - lengths[2] / 2.0 - 0.5;
+                double cy = 0, mv = 0, refined = 0, mh = 0;
+                if (cross(r, int(std::round(cx)), y, Direction::vertical, m, cy, mv) &&
+                    cross(r, int(std::round(cx)), int(std::round(cy)), Direction::horizontal, m, refined,
+                          mh)) {
+                    const Finder f{refined, cy, (mh + mv) / 2, 1, 0, y};
+                    if (!already_read(f)) add_finder(r, found, f, cap, clipped);
                 }
-            };
-            // At either edge only, allow the same truncated outer run
-            // as in cross(). The separators and grid are checked later.
-            ++count;
-            if (row[start]) {
-                if (count >= 5)
-                    observe(runs, start - runs[3]);
-                else if (count == 4)
-                    observe({runs[4], runs[1], runs[2], runs[3], runs[4]}, start - runs[3]);
-            } else if (x == r.width && count >= 4) {
-                observe({runs[1], runs[2], runs[3], runs[4], runs[1]}, start);
             }
-            for (int k = 0; k < 4; ++k)
-                runs[k] = runs[k + 1];
-            start = x;
+        };
+        RowRuns runs(row, r.width);
+        // Process a white run and a black run together. Remember the
+        // two previous black runs and the separator between them.
+        int left = 0, gap = 0, center = 0;
+        int x = row[0] ? 0 : runs.next_end();
+        int center_end = 0;
+        while (true) {
+            const int white = x - center_end;
+            if (x == r.width) {
+                // The right outer run may be clipped by the image edge.
+                if (left) observe({left, gap, center, white, left}, center_end);
+                break;
+            }
+            const int start = x;
+            x = runs.next_end();
+            const int right = x - start;
+            // A missing left outer run is possible only at the left edge.
+            if (gap) observe({left ? left : right, gap, center, white, right}, center_end);
+            left = center;
+            gap = white;
+            center = right;
+            if (x == r.width) break;
+            center_end = x;
+            x = runs.next_end();
         }
     }
     for (auto& f : found)
@@ -208,13 +270,13 @@ inline std::vector<Finder> finders(const Raster& r, std::size_t cap, bool& clipp
     found.erase(std::remove_if(found.begin(), found.end(), [](const Finder& f) { return f.hits < 2; }),
                 found.end());
     std::sort(found.begin(), found.end(), [](const Finder& a, const Finder& b) { return a.hits > b.hits; });
-    return found;
 }
 struct FinderPair {
     double length, dimension, scale_penalty;
 };
-inline std::vector<Hypothesis> hypotheses(const std::vector<Finder>& f, bool& clipped) {
-    if (f.size() < 3) return {};
+inline void hypotheses(const std::vector<Finder>& f, std::vector<Hypothesis>& out, bool& clipped) {
+    out.clear();
+    if (f.size() < 3) return;
     // Each pair participates in many triples. Store the symmetric quantities
     // once in a triangular table bounded by hard_candidates (128 finders).
     std::vector<FinderPair> pairs;
@@ -232,8 +294,9 @@ inline std::vector<Hypothesis> hypotheses(const std::vector<Finder>& f, bool& cl
     auto pair = [&](std::size_t i, std::size_t j) -> const FinderPair& {
         return pairs[j * (j - 1) / 2 + i]; // i < j
     };
-    std::vector<Hypothesis> out;
-    out.reserve(256);
+    // Three choices of corner per unordered triple. A typical single
+    // symbol has just three finders and needs at most three entries.
+    out.reserve(std::min<std::size_t>(256, f.size() * (f.size() - 1) * (f.size() - 2) / 2));
     // In a dense sheet of codes, triples spanning a row of unrelated
     // anchors also form near-perfect right angles. Prefer nearby corners
     // when there is independent evidence for at least four symbols.
@@ -241,11 +304,21 @@ inline std::vector<Hypothesis> hypotheses(const std::vector<Finder>& f, bool& cl
                           return p.support == 2 && p.hits >= 1.8 * p.module;
                       }) >= 12;
     const auto lower_rank = [](const Hypothesis& a, const Hypothesis& b) { return a.rank < b.rank; };
+    // The other terms in rank are nonnegative. Adding a third finder
+    // can only increase the largest penalty and decrease the least
+    // support. Do not prune before the first actual truncation: a full
+    // heap alone must not set (or hide) the public work-limit flag.
+    auto cannot_improve = [&](double penalty, double support) {
+        return clipped && out.size() == 256 && penalty - support >= out.front().rank;
+    };
     for (std::size_t i = 0; i < f.size(); ++i)
-        for (std::size_t j = i + 1; j < f.size(); ++j)
+        for (std::size_t j = i + 1; j < f.size(); ++j) {
+            const auto scale = std::minmax(f[i].module, f[j].module);
+            if (scale.first < 0.7 || scale.second > scale.first * 2.8) continue;
+            if (cannot_improve(pair(i, j).scale_penalty, std::min(hit_bonus[i], hit_bonus[j]))) continue;
             for (std::size_t k = j + 1; k < f.size(); ++k) {
-                const double small = std::min({f[i].module, f[j].module, f[k].module});
-                const double large = std::max({f[i].module, f[j].module, f[k].module});
+                const double small = std::min(scale.first, f[k].module);
+                const double large = std::max(scale.second, f[k].module);
                 if (small < 0.7 || large > small * 2.8) continue;
                 const Finder* set[] = {&f[i], &f[j], &f[k]};
                 const FinderPair* edges[] = {&pair(i, j), &pair(j, k), &pair(i, k)};
@@ -254,6 +327,7 @@ inline std::vector<Hypothesis> hypotheses(const std::vector<Finder>& f, bool& cl
                 const double support = std::min({hit_bonus[i], hit_bonus[j], hit_bonus[k]});
                 const double penalty =
                     std::max({edges[0]->scale_penalty, edges[1]->scale_penalty, edges[2]->scale_penalty});
+                if (cannot_improve(penalty, support)) continue;
 
                 for (int t = 0; t < 3; ++t) {
                     const auto& first = *edges[t];
@@ -289,8 +363,8 @@ inline std::vector<Hypothesis> hypotheses(const std::vector<Finder>& f, bool& cl
                     std::push_heap(out.begin(), out.end(), lower_rank);
                 }
             }
+        }
     std::sort(out.begin(), out.end(), [](const Hypothesis& a, const Hypothesis& b) { return a.rank < b.rank; });
-    return out;
 }
 
 } // namespace specqr::detail::image
