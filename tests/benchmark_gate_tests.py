@@ -123,13 +123,19 @@ class BenchmarkGate(unittest.TestCase):
         b['symbols'][0]['corners'][0][0] = 1.0
         compare(sample(), b, allow=False)
 
+    def test_successful_grid_has_no_image_search_limit(self):
+        result = dict(sample(), work_limit_reached=True)
+        with self.assertRaisesRegex(RuntimeError, 'unexpected result'):
+            compare(result, result, grid=True)
+
     def test_failure_limit_even_when_both_sides_agree(self):
-        for error, limited in [('resource_limit', True), ('not_found', False)]:
+        for grid, error, limited in [(False, 'resource_limit', True), (False, 'not_found', False),
+                                     (True, 'resource_limit', False)]:
             result = dict(sample(), ok=False, error=error, symbols=[], work_limit_reached=limited)
-            compare(result, result, expected=(), error=error)
+            compare(result, result, grid=grid, expected=(), error=error)
             result['work_limit_reached'] = not limited
-            with self.subTest(error=error), self.assertRaisesRegex(RuntimeError, 'unexpected result'):
-                compare(result, result, expected=(), error=error)
+            with self.subTest(error=error, grid=grid), self.assertRaisesRegex(RuntimeError, 'unexpected result'):
+                compare(result, result, grid=grid, expected=(), error=error)
 
     def test_swapping_two_valid_codes_is_not_a_speedup(self):
         a = sample()

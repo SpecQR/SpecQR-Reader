@@ -91,7 +91,9 @@ int main(int argc, char** argv) try {
         }
     } else {
         const auto result = specqr::decode_grid({pixels.data(), width, stride, pixels.size()}, options);
-        report(start, result.error, result.error == specqr::Error::resource_limit);
+        // DecodeResult reports limits through its error only. Match the CLI
+        // and Wasm adapters, which reserve the partial-search flag for images.
+        report(start, result.error, false);
         if (result) print_bytes(result.symbol);
     }
     if (live != start) {

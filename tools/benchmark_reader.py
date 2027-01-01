@@ -239,7 +239,8 @@ def compare(executables, case, rounds, allow_search_changes=False, allocation_pr
     # order and work limits. An empty result cannot count as a faster read.
     reference, warm = run(executables[0], path, (*flags, "--trace"), 1)
     candidate, _ = run(executables[1], path, (*flags, "--trace"), 1)
-    flexible = allow_search_changes and path.suffix != ".grid"
+    grid = path.suffix == ".grid"
+    flexible = allow_search_changes and not grid
     changed = not same_json(candidate, reference)
     if changed and (not flexible or not same_json(stable_fields(reference), stable_fields(candidate))):
         raise RuntimeError(f"{name}: output or diagnostics differ")
@@ -257,9 +258,11 @@ def compare(executables, case, rounds, allow_search_changes=False, allocation_pr
     checked = (reference, candidate)
     if wasm:
         differences.update(wasm_samples(wasm, path, flags, checked, rounds))
+    # Only image searches have a separate flag for incomplete work.
+    expected_limit = not grid and error == "resource_limit"
     for item in checked:
         if (item["ok"] != bool(expected) or item["error"] != error
-                or (not expected and item["work_limit_reached"] != (error == "resource_limit"))
+                or ((grid or not expected) and item["work_limit_reached"] != expected_limit)
                 or sorted(s["bytes_hex"] for s in item["symbols"]) != sorted(expected)):
             raise RuntimeError(f"{name}: unexpected result ({item['error']})")
         if flexible and (not item["trace"] or item["trace"][-1]["stage"] != "image.work"):
