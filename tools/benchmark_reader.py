@@ -131,13 +131,31 @@ def run(executable, path, flags, repeat):
     process = subprocess.run([executable, mode, path, *flags, "--repeat", str(repeat)],
                              capture_output=True, timeout=120)
     result = json.loads(process.stdout)
-    if process.returncode != (0 if result["ok"] else 2) or result.pop("repeat") != repeat:
+    observed = result.pop("repeat")
+    if (type(result["ok"]) is not bool or type(result["work_limit_reached"]) is not bool
+            or process.returncode != (0 if result["ok"] else 2)
+            or type(observed) is not int or observed != repeat):
         raise RuntimeError(f"{executable} failed for {path.name}")
     elapsed = result.pop("runtime_ms")
     result.pop("peak_rss_kib")
-    if not math.isfinite(elapsed) or elapsed <= 0:
+    if type(elapsed) not in (float, int) or not math.isfinite(elapsed) or elapsed <= 0:
         raise RuntimeError(f"Invalid timing for {path.name}")
     return result, elapsed
+
+
+def same_json(a, b):
+    # Python equates False with 0 and True with 1, even inside lists and dicts.
+    # Preserve JSON types while accepting equivalent numeric spellings (1, 1.0).
+    if isinstance(a, dict):
+        return isinstance(b, dict) and a.keys() == b.keys() and all(same_json(a[k], b[k]) for k in a)
+    if isinstance(a, list):
+        return (isinstance(b, list) and len(a) == len(b)
+                and all(same_json(x, y) for x, y in zip(a, b)))
+    if isinstance(a, bool) or isinstance(b, bool):
+        return a is b
+    if isinstance(a, float) and not math.isfinite(a):
+        return False
+    return a == b
 
 
 def stable_fields(result):
@@ -204,7 +222,7 @@ def wasm_samples(modules, path, flags, expected, rounds):
         raise RuntimeError("Expected two Wasm observations")
     observed = {}
     for label, target, response in zip(("baseline", "candidate"), expected, responses):
-        if response["result"] != target:
+        if not same_json(response["result"], target):
             raise RuntimeError(f"{label} Wasm disagreed with CLI for {path.name}")
         samples, heap = response["samples_ms"], response["heap_bytes"]
         if (not isinstance(samples, list) or len(samples) != rounds or type(heap) is not int or heap <= 0
@@ -222,13 +240,13 @@ def compare(executables, case, rounds, allow_search_changes=False, allocation_pr
     reference, warm = run(executables[0], path, (*flags, "--trace"), 1)
     candidate, _ = run(executables[1], path, (*flags, "--trace"), 1)
     flexible = allow_search_changes and path.suffix != ".grid"
-    changed = candidate != reference
-    if changed and (not flexible or stable_fields(reference) != stable_fields(candidate)):
+    changed = not same_json(candidate, reference)
+    if changed and (not flexible or not same_json(stable_fields(reference), stable_fields(candidate))):
         raise RuntimeError(f"{name}: output or diagnostics differ")
     differences = {}
     if allow_search_changes:
         differences = {
-            "changed_fields": sorted(k for k in reference if reference[k] != candidate[k]),
+            "changed_fields": sorted(k for k in reference if not same_json(reference[k], candidate[k])),
             "baseline_limit": reference["work_limit_reached"],
             "candidate_limit": candidate["work_limit_reached"],
             "baseline_message": reference["message"], "candidate_message": candidate["message"],
@@ -241,6 +259,7 @@ def compare(executables, case, rounds, allow_search_changes=False, allocation_pr
         differences.update(wasm_samples(wasm, path, flags, checked, rounds))
     for item in checked:
         if (item["ok"] != bool(expected) or item["error"] != error
+                or (not expected and item["work_limit_reached"] != (error == "resource_limit"))
                 or sorted(s["bytes_hex"] for s in item["symbols"]) != sorted(expected)):
             raise RuntimeError(f"{name}: unexpected result ({item['error']})")
         if flexible and (not item["trace"] or item["trace"][-1]["stage"] != "image.work"):
@@ -254,7 +273,7 @@ def compare(executables, case, rounds, allow_search_changes=False, allocation_pr
     for index in range(rounds):
         for side in ((0, 1) if index % 2 == 0 else (1, 0)):
             result, elapsed = run(executables[side], path, flags, repeat)
-            if result != checked[side]:
+            if not same_json(result, checked[side]):
                 raise RuntimeError(f"{name}: output changed during timed run")
             samples[side].append(elapsed)
     before, after = map(statistics.median, samples)

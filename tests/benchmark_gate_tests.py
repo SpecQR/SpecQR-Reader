@@ -20,10 +20,11 @@ def sample():
                 trace=[dict(stage='image.work', detail='grid attempts=2, sample probes=3')])
 
 
-def compare(before, after, *, allow=True, grid=False, expected=('00ff00',), change_timed=False):
+def compare(before, after, *, allow=True, grid=False, expected=('00ff00',), change_timed=False,
+            error=None):
     # A real file provides the input digest. Only the two CLI responses are simulated.
     fixture = bench.GRIDS / 'segno-v01-H-m0.grid' if grid else Path(__file__)
-    case = ('gate', fixture, expected, [], 'none' if expected else 'not_found')
+    case = ('gate', fixture, expected, [], error or ('none' if expected else 'not_found'))
 
     def run(index, path, flags, repeat):
         result = deepcopy((before, after)[index])
@@ -40,6 +41,16 @@ def compare(before, after, *, allow=True, grid=False, expected=('00ff00',), chan
 
 
 class BenchmarkGate(unittest.TestCase):
+    def test_cli_distinguishes_booleans_from_numbers(self):
+        path = bench.GRIDS / 'segno-v01-H-m0.grid'
+        valid = dict(sample(), repeat=1, runtime_ms=1.0, peak_rss_kib=None)
+        for key, value in [('ok', 1), ('work_limit_reached', 0), ('runtime_ms', True),
+                           ('repeat', True), ('runtime_ms', float('inf'))]:
+            with self.subTest(key=key), self.assertRaises(RuntimeError):
+                reply = bench.subprocess.CompletedProcess([], 0, json.dumps({**valid, key: value}))
+                with patch.object(bench.subprocess, 'run', return_value=reply):
+                    bench.run('reader', path, (), 1)
+
     def test_allocation_probe_must_match_cli(self):
         path = bench.GRIDS / 'segno-v01-H-m0.grid'
         expected = sample()
@@ -71,7 +82,8 @@ class BenchmarkGate(unittest.TestCase):
             measure([valid])
         different = sample()
         different['symbols'][0]['corners'][0][0] = 2
-        for field, value in [('result', different), ('samples_ms', [0.5]), ('samples_ms', [0, 1]),
+        for field, value in [('result', different), ('result', dict(sample(), work_limit_reached=0)),
+                             ('result', dict(sample(), ok=1)), ('samples_ms', [0.5]), ('samples_ms', [0, 1]),
                              ('samples_ms', [True, 1]), ('samples_ms', [1, float('nan')]),
                              ('heap_bytes', 0)]:
             broken = {**valid, field: value}
@@ -98,12 +110,26 @@ class BenchmarkGate(unittest.TestCase):
 
     def test_protect_decoded_fields(self):
         for key, replacement in [('bytes_hex', '00ff'), ('mask', 1), ('corrected_codewords', 0),
+                                 ('mask', False), ('corrected_codewords', True),
                                  ('corners', [[0, 2], [8, 2], [8, 9], [1, 9]]),
                                  ('trace', [dict(stage='format', detail='BCH distance=1')])]:
             with self.subTest(key=key), self.assertRaisesRegex(RuntimeError, 'differ'):
                 b = sample()
                 b['symbols'][0][key] = replacement
                 compare(sample(), b)
+
+    def test_equivalent_json_numbers_in_coordinates(self):
+        b = sample()
+        b['symbols'][0]['corners'][0][0] = 1.0
+        compare(sample(), b, allow=False)
+
+    def test_failure_limit_even_when_both_sides_agree(self):
+        for error, limited in [('resource_limit', True), ('not_found', False)]:
+            result = dict(sample(), ok=False, error=error, symbols=[], work_limit_reached=limited)
+            compare(result, result, expected=(), error=error)
+            result['work_limit_reached'] = not limited
+            with self.subTest(error=error), self.assertRaisesRegex(RuntimeError, 'unexpected result'):
+                compare(result, result, expected=(), error=error)
 
     def test_swapping_two_valid_codes_is_not_a_speedup(self):
         a = sample()
