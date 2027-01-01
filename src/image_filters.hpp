@@ -345,7 +345,7 @@ inline Point motion_vector(ImageView gray, const ImageResult& result, Stretch& s
         std::ptrdiff_t offset;
         double variance;
     };
-    constexpr std::size_t batch = 4;
+    static constexpr std::size_t batch = 4;
     std::array<Shift, batch> shifts{};
     std::size_t used = 0;
     auto correlate = [&] {

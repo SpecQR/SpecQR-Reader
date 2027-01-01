@@ -25,8 +25,8 @@
     },
     {
       "path": "src/image_filters.hpp",
-      "sha256": "d820c17590ee1b4dd4d79c8ae0e8ebd9d6e4141a73901695ed80a37609b871f2",
-      "bytes": 24404
+      "sha256": "5eb76e59ab2e82b6620d55517fb46d2a88b4db4cf3e23d565d29b801ffbbe4ef",
+      "bytes": 24411
     },
     {
       "path": "src/image_finders.hpp",
